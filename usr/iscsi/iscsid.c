@@ -26,6 +26,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1378,6 +1379,17 @@ static int iscsi_target_cmd_queue(struct iscsi_task *task)
 				uint32_t len;
 				void *buf;
 
+				/*
+				 * roundup() of a value near
+				 * UINT32_MAX wraps to a small value.
+				 */
+				if (in_length > INT_MAX -
+				    conn->tp->data_padding + 1) {
+					eprintf("too large bidi read"
+						" length %u\n", in_length);
+					return -EINVAL;
+				}
+
 				len = roundup(in_length,
 					      conn->tp->data_padding);
 				buf = conn->tp->alloc_data_buf(conn, len);
@@ -1684,13 +1696,26 @@ static int iscsi_scsi_cmd_rx_start(struct iscsi_connection *conn)
 {
 	struct iscsi_cmd *req = (struct iscsi_cmd *) &conn->req.bhs;
 	struct iscsi_task *task;
-	int ahs_len, imm_len, data_len, ext_len;
+	int ahs_len, ext_len;
+	uint32_t imm_len, data_len;
+
+	/*
+	 * The buffer size and task->len are int. Reject an
+	 * ExpectedDataTransferLength that does not fit after it is
+	 * rounded up. A negative length would allocate no buffer,
+	 * but the command would still run with the full length.
+	 */
+	data_len = ntohl(req->data_length);
+	if (data_len > INT_MAX - conn->tp->data_padding + 1) {
+		eprintf("too large expected data length %u\n", data_len);
+		return -EINVAL;
+	}
 
 	ahs_len = req->hlength * 4;
 	imm_len = roundup(ntoh24(req->dlength), conn->tp->data_padding);
-	data_len = roundup(ntohl(req->data_length), conn->tp->data_padding);
+	data_len = roundup(data_len, conn->tp->data_padding);
 
-	dprintf("%u %x %d %d %d %x %x\n", conn->session->tsih,
+	dprintf("%u %x %d %u %u %x %x\n", conn->session->tsih,
 		req->cdb[0], ahs_len, imm_len, data_len,
 		req->flags & ISCSI_FLAG_CMD_ATTR_MASK, req->itt);
 
