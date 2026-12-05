@@ -591,7 +591,7 @@ static int send_req(int sockfd, struct sheepdog_req *hdr, void *data,
 static int do_req(struct sheepdog_access_info *ai, struct sheepdog_req *hdr,
 		  void *data, unsigned int *wlen, unsigned int *rlen)
 {
-	int ret, sockfd, count = 0;
+	int ret, sockfd = -1, count = 0;
 
 retry:
 	if (count++) {
