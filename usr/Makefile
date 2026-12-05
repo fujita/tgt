@@ -104,6 +104,22 @@ bs_rbd.so: bs_rbd.c
 bs_glfs.so: bs_glfs.c
 	$(CC) -I/usr/include/glusterfs/api -shared $(CFLAGS) bs_glfs.c -o bs_glfs.so -lgfapi
 
+# Unit tests in ../test/unit: tgtd without tgtd.o (main and the event
+# loop), plus replacements for the symbols of tgtd.o. They are built
+# here to use the same CFLAGS as tgtd.
+UNITTEST_DIR = ../test/unit
+UNITTEST_OBJS = $(addprefix $(UNITTEST_DIR)/, \
+		unit.o stubs.o harness.o unittest.o)
+
+$(UNITTEST_DIR)/unittest: $(filter-out tgtd.o,$(TGTD_OBJS)) $(UNITTEST_OBJS)
+	$(CC) $^ -o $@ $(LDFLAGS) $(LIBS)
+
+-include $(UNITTEST_OBJS:.o=.d)
+
+.PHONY: test
+test: $(UNITTEST_DIR)/unittest tgtimg
+	$(UNITTEST_DIR)/unittest
+
 .PHONY: install
 install: $(PROGRAMS) $(MODULES)
 	install -d -m 755 $(DESTDIR)$(sbindir)
@@ -115,4 +131,5 @@ endif
 
 .PHONY: clean
 clean:
-	rm -f *.[od] *.so $(PROGRAMS) iscsi/*.[od]
+	rm -f *.[od] *.so $(PROGRAMS) iscsi/*.[od] \
+		$(UNITTEST_DIR)/*.[od] $(UNITTEST_DIR)/unittest

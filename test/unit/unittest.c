@@ -1,0 +1,524 @@
+/*
+ * Unit tests for the SCSI command handlers.
+ *
+ * Each test sends commands through target_cmd_queue() to an LU of one
+ * device type and checks the status, the sense data, the data in the
+ * read buffer, and the transfer length and residual that a transport
+ * would use to build its reply.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License as
+ * published by the Free Software Foundation, version 2 of the
+ * License.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "list.h"
+#include "util.h"
+#include "tgtd.h"
+#include "scsi.h"
+#include "harness.h"
+#include "unit.h"
+
+#define DISK_TID	1
+#define TAPE_TID	2
+#define MMC_TID		3
+#define LUN		1
+
+#define DISK_BLOCKS	2048
+#define WRITE_LBA	1024
+
+static char *disk_image, *tape_image, *mmc_image;
+
+static uint32_t transfer_len(struct unit_cmd *cmd)
+{
+	return scsi_get_in_transfer_len(&cmd->scmd);
+}
+
+static int32_t resid(struct unit_cmd *cmd)
+{
+	return scsi_get_in_resid(&cmd->scmd);
+}
+
+static struct unit_cmd *run_read(int tid, const uint8_t *cdb, int len,
+				 uint32_t in_len)
+{
+	return unit_cmd_run(tid, LUN, cdb, len, in_len, NULL, 0);
+}
+
+static struct unit_cmd *run_write(int tid, const uint8_t *cdb, int len,
+				  const void *data, uint32_t data_len)
+{
+	return unit_cmd_run(tid, LUN, cdb, len, 0, data, data_len);
+}
+
+static void put_be16(uint8_t *p, uint16_t v)
+{
+	p[0] = v >> 8;
+	p[1] = v;
+}
+
+static void put_be32(uint8_t *p, uint32_t v)
+{
+	p[0] = v >> 24;
+	p[1] = v >> 16;
+	p[2] = v >> 8;
+	p[3] = v;
+}
+
+static uint32_t get_be32(const uint8_t *p)
+{
+	return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+}
+
+static void cdb_rw10(uint8_t *cdb, uint8_t op, uint32_t lba, uint16_t blocks)
+{
+	memset(cdb, 0, 10);
+	cdb[0] = op;
+	put_be32(cdb + 2, lba);
+	put_be16(cdb + 7, blocks);
+}
+
+/* SPC commands on a disk LU */
+
+static void test_unit_attention(void)
+{
+	uint8_t tur[6] = {0};
+	struct unit_cmd *cmd;
+	char params[256];
+
+	/* A new I_T nexus gets a power on Unit Attention. */
+	snprintf(params, sizeof(params), "path=%s,bstype=rdwr", disk_image);
+	REQUIRE(!unit_target_create(9));
+	REQUIRE(!unit_lu_create(9, LUN, TYPE_DISK, params));
+	REQUIRE(!unit_nexus_create(9));
+
+	cmd = unit_cmd_run(9, LUN, tur, 6, 0, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_CHECK_CONDITION);
+	CHECK_EQ(unit_sense_key(cmd), UNIT_ATTENTION);
+	CHECK_EQ(unit_sense_asc(cmd), 0x29);
+	unit_cmd_free(cmd);
+
+	cmd = unit_cmd_run(9, LUN, tur, 6, 0, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+
+	unit_target_destroy(9);
+}
+
+static void test_inquiry(void)
+{
+	uint8_t cdb[6] = {INQUIRY, 0, 0, 0, 96, 0};
+	struct unit_cmd *cmd;
+
+	cmd = run_read(DISK_TID, cdb, 6, 96);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(cmd->in[0] & 0x1f, TYPE_DISK);
+	CHECK_EQ(transfer_len(cmd), cmd->in[4] + 5);
+	CHECK_EQ(resid(cmd), 96 - transfer_len(cmd));
+	CHECK(!memcmp(cmd->in + 8, "IET     ", 8));
+	unit_cmd_free(cmd);
+}
+
+static void test_inquiry_short_allocation_length(void)
+{
+	uint8_t cdb[6] = {INQUIRY, 0, 0, 0, 8, 0};
+	struct unit_cmd *cmd;
+
+	cmd = run_read(DISK_TID, cdb, 6, 8);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 8);
+	CHECK_EQ(resid(cmd), 0);
+	unit_cmd_free(cmd);
+
+	/* buffer larger than the allocation length */
+	cmd = run_read(DISK_TID, cdb, 6, 96);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 8);
+	CHECK_EQ(resid(cmd), 88);
+	unit_cmd_free(cmd);
+}
+
+static void test_inquiry_vpd(void)
+{
+	uint8_t cdb[6] = {INQUIRY, 1, 0x80, 0, 255, 0};
+	struct unit_cmd *cmd;
+
+	cmd = run_read(DISK_TID, cdb, 6, 255);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(cmd->in[1], 0x80);
+	CHECK_EQ(transfer_len(cmd), (cmd->in[2] << 8 | cmd->in[3]) + 4);
+	CHECK_EQ(resid(cmd), 255 - transfer_len(cmd));
+	unit_cmd_free(cmd);
+}
+
+static void test_report_luns(void)
+{
+	uint8_t cdb[12] = {REPORT_LUNS};
+	struct unit_cmd *cmd;
+
+	put_be32(cdb + 6, 4096);
+	cmd = unit_cmd_run(DISK_TID, 0, cdb, 12, 4096, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	/* LUN 0 and LUN 1 */
+	CHECK_EQ(get_be32(cmd->in), 16);
+	CHECK_EQ(transfer_len(cmd), 24);
+	CHECK_EQ(resid(cmd), 4096 - 24);
+	CHECK_EQ(cmd->in[17], LUN);
+	unit_cmd_free(cmd);
+}
+
+static void test_request_sense(void)
+{
+	uint8_t cdb[6] = {REQUEST_SENSE, 0, 0, 0, 252, 0};
+	struct unit_cmd *cmd;
+
+	cmd = run_read(DISK_TID, cdb, 6, 252);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 18);
+	CHECK_EQ(cmd->in[0], 0x70);
+	CHECK_EQ(cmd->in[2] & 0x0f, NO_SENSE);
+	unit_cmd_free(cmd);
+}
+
+static void test_mode_sense(void)
+{
+	uint8_t cdb[6] = {MODE_SENSE, 0, 0x3f, 0, 255, 0};
+	struct unit_cmd *cmd;
+
+	cmd = run_read(DISK_TID, cdb, 6, 255);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), cmd->in[0] + 1);
+	CHECK_EQ(resid(cmd), 255 - transfer_len(cmd));
+	unit_cmd_free(cmd);
+
+	cdb[4] = 4;
+	cmd = run_read(DISK_TID, cdb, 6, 4);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 4);
+	CHECK_EQ(resid(cmd), 0);
+	unit_cmd_free(cmd);
+}
+
+/* SBC commands */
+
+static void test_read_capacity(void)
+{
+	uint8_t cdb[10] = {READ_CAPACITY};
+	struct unit_cmd *cmd;
+
+	cmd = run_read(DISK_TID, cdb, 10, 8);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(get_be32(cmd->in), DISK_BLOCKS - 1);
+	CHECK_EQ(get_be32(cmd->in + 4), 512);
+	CHECK_EQ(transfer_len(cmd), 8);
+	CHECK_EQ(resid(cmd), 0);
+	unit_cmd_free(cmd);
+}
+
+static void test_read(void)
+{
+	uint8_t cdb[10], expect[4 * 512];
+	struct unit_cmd *cmd;
+
+	cdb_rw10(cdb, READ_10, 100, 4);
+	unit_lba_pattern(expect, 100, 4);
+	cmd = run_read(DISK_TID, cdb, 10, sizeof(expect));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), sizeof(expect));
+	CHECK_EQ(resid(cmd), 0);
+	CHECK(!memcmp(cmd->in, expect, sizeof(expect)));
+	unit_cmd_free(cmd);
+}
+
+static void test_read_underflow(void)
+{
+	uint8_t cdb[10], expect[2 * 512];
+	struct unit_cmd *cmd;
+
+	cdb_rw10(cdb, READ_10, 10, 2);
+	unit_lba_pattern(expect, 10, 2);
+	cmd = run_read(DISK_TID, cdb, 10, 8 * 512);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 2 * 512);
+	CHECK_EQ(resid(cmd), 6 * 512);
+	CHECK(!memcmp(cmd->in, expect, sizeof(expect)));
+	unit_cmd_free(cmd);
+}
+
+static void test_read_overflow(void)
+{
+	uint8_t cdb[10], expect[512];
+	struct unit_cmd *cmd;
+
+	cdb_rw10(cdb, READ_10, 10, 2);
+	unit_lba_pattern(expect, 10, 1);
+	cmd = run_read(DISK_TID, cdb, 10, 512);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 512);
+	CHECK_EQ(resid(cmd), -512);
+	CHECK(!memcmp(cmd->in, expect, sizeof(expect)));
+	unit_cmd_free(cmd);
+}
+
+static void test_read_out_of_range(void)
+{
+	uint8_t cdb[10];
+	struct unit_cmd *cmd;
+
+	cdb_rw10(cdb, READ_10, DISK_BLOCKS, 1);
+	cmd = run_read(DISK_TID, cdb, 10, 512);
+	CHECK_EQ(cmd->result, SAM_STAT_CHECK_CONDITION);
+	CHECK_EQ(unit_sense_key(cmd), ILLEGAL_REQUEST);
+	CHECK_EQ(unit_sense_asc(cmd), 0x21);
+	CHECK_EQ(transfer_len(cmd), 0);
+	unit_cmd_free(cmd);
+}
+
+static void test_write_read_back(void)
+{
+	uint8_t cdb[10], data[8 * 512];
+	struct unit_cmd *cmd;
+	int i;
+
+	for (i = 0; i < sizeof(data); i++)
+		data[i] = i * 7 + 3;
+
+	cdb_rw10(cdb, WRITE_10, WRITE_LBA, 8);
+	cmd = run_write(DISK_TID, cdb, 10, data, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+
+	cdb_rw10(cdb, READ_10, WRITE_LBA, 8);
+	cmd = run_read(DISK_TID, cdb, 10, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), sizeof(data));
+	CHECK(!memcmp(cmd->in, data, sizeof(data)));
+	unit_cmd_free(cmd);
+}
+
+static void test_synchronize_cache(void)
+{
+	uint8_t cdb[10] = {SYNCHRONIZE_CACHE};
+	struct unit_cmd *cmd;
+
+	cmd = unit_cmd_run(DISK_TID, LUN, cdb, 10, 0, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+}
+
+/* SSC commands */
+
+static void tape_rewind(void)
+{
+	uint8_t cdb[6] = {REZERO_UNIT};
+	struct unit_cmd *cmd;
+
+	cmd = unit_cmd_run(TAPE_TID, LUN, cdb, 6, 0, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+}
+
+static void tape_cdb_rw(uint8_t *cdb, uint8_t op, uint32_t len)
+{
+	memset(cdb, 0, 6);
+	cdb[0] = op;
+	cdb[2] = len >> 16;
+	cdb[3] = len >> 8;
+	cdb[4] = len;
+}
+
+static void test_tape_read_block_limits(void)
+{
+	uint8_t cdb[6] = {READ_BLOCK_LIMITS};
+	struct unit_cmd *cmd;
+
+	cmd = run_read(TAPE_TID, cdb, 6, 6);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 6);
+	CHECK_EQ(resid(cmd), 0);
+	unit_cmd_free(cmd);
+}
+
+static void test_tape_write_read(void)
+{
+	uint8_t cdb[6], data[1000];
+	struct unit_cmd *cmd;
+	int i;
+
+	for (i = 0; i < sizeof(data); i++)
+		data[i] = i;
+
+	tape_rewind();
+	tape_cdb_rw(cdb, WRITE_6, sizeof(data));
+	cmd = run_write(TAPE_TID, cdb, 6, data, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+
+	tape_rewind();
+	tape_cdb_rw(cdb, READ_6, sizeof(data));
+	cmd = run_read(TAPE_TID, cdb, 6, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), sizeof(data));
+	CHECK_EQ(resid(cmd), 0);
+	CHECK(!memcmp(cmd->in, data, sizeof(data)));
+	unit_cmd_free(cmd);
+}
+
+static void test_tape_read_longer_than_block(void)
+{
+	uint8_t cdb[6], data[1200];
+	struct unit_cmd *cmd;
+
+	memset(data, 'B', sizeof(data));
+	tape_rewind();
+	tape_cdb_rw(cdb, WRITE_6, sizeof(data));
+	cmd = run_write(TAPE_TID, cdb, 6, data, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+
+	tape_rewind();
+	tape_cdb_rw(cdb, READ_6, 2000);
+	cmd = run_read(TAPE_TID, cdb, 6, 2000);
+	CHECK_EQ(cmd->result, SAM_STAT_CHECK_CONDITION);
+	/* ILI */
+	CHECK(cmd->scmd.sense_buffer[2] & 0x20);
+	CHECK_EQ(transfer_len(cmd), sizeof(data));
+	CHECK_EQ(resid(cmd), 800);
+	CHECK(!memcmp(cmd->in, data, sizeof(data)));
+	unit_cmd_free(cmd);
+}
+
+static void test_tape_read_position(void)
+{
+	uint8_t cdb[10] = {READ_POSITION};
+	struct unit_cmd *cmd;
+
+	tape_rewind();
+	cmd = run_read(TAPE_TID, cdb, 10, 20);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 20);
+	CHECK_EQ(get_be32(cmd->in + 4), 0);
+	unit_cmd_free(cmd);
+}
+
+/* MMC commands */
+
+static void test_mmc_read(void)
+{
+	uint8_t cdb[10], expect[2048];
+	struct unit_cmd *cmd;
+	int i;
+
+	/* The image has 512 byte LBA marks; one MMC block is four of them. */
+	unit_lba_pattern(expect, 12, 4);
+	cdb_rw10(cdb, READ_10, 3, 1);
+	cmd = run_read(MMC_TID, cdb, 10, 2048);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 2048);
+	for (i = 0; i < 2048; i++)
+		if (cmd->in[i] != expect[i])
+			break;
+	CHECK_EQ(i, 2048);
+	unit_cmd_free(cmd);
+}
+
+static void test_mmc_get_configuration(void)
+{
+	uint8_t cdb[10] = {GET_CONFIGURATION};
+	struct unit_cmd *cmd;
+
+	put_be16(cdb + 7, 512);
+	cmd = run_read(MMC_TID, cdb, 10, 512);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK(get_be32(cmd->in) + 4 <= 512);
+	/* current profile: DVD-ROM */
+	CHECK_EQ(cmd->in[6] << 8 | cmd->in[7], 0x0010);
+	unit_cmd_free(cmd);
+}
+
+static void setup(void)
+{
+	char params[256];
+
+	if (unit_init()) {
+		fprintf(stderr, "unit_init failed\n");
+		exit(1);
+	}
+
+	disk_image = unit_make_disk_image(DISK_BLOCKS * 512);
+	tape_image = unit_make_tape_image();
+	mmc_image = unit_make_disk_image(512 * 2048);
+
+	snprintf(params, sizeof(params), "path=%s,bstype=rdwr", disk_image);
+	if (unit_target_create(DISK_TID) ||
+	    unit_lu_create(DISK_TID, LUN, TYPE_DISK, params))
+		goto fail;
+	if (unit_nexus_create(DISK_TID))
+		goto fail;
+	unit_clear_ua(DISK_TID, LUN);
+
+	snprintf(params, sizeof(params), "path=%s,bstype=ssc", tape_image);
+	if (unit_target_create(TAPE_TID) ||
+	    unit_lu_create(TAPE_TID, LUN, TYPE_TAPE, params))
+		goto fail;
+	if (unit_nexus_create(TAPE_TID))
+		goto fail;
+	unit_clear_ua(TAPE_TID, LUN);
+
+	snprintf(params, sizeof(params), "path=%s,bstype=rdwr", mmc_image);
+	if (unit_target_create(MMC_TID) ||
+	    unit_lu_create(MMC_TID, LUN, TYPE_MMC, params))
+		goto fail;
+	if (unit_nexus_create(MMC_TID))
+		goto fail;
+	unit_clear_ua(MMC_TID, LUN);
+	return;
+fail:
+	fprintf(stderr, "failed to create the targets\n");
+	exit(1);
+}
+
+static void teardown(void)
+{
+	unit_target_destroy(DISK_TID);
+	unit_target_destroy(TAPE_TID);
+	unit_target_destroy(MMC_TID);
+	unit_remove_image(disk_image);
+	unit_remove_image(tape_image);
+	unit_remove_image(mmc_image);
+}
+
+int main(int argc, char **argv)
+{
+	setup();
+
+	UNIT_RUN(test_unit_attention);
+	UNIT_RUN(test_inquiry);
+	UNIT_RUN(test_inquiry_short_allocation_length);
+	UNIT_RUN(test_inquiry_vpd);
+	UNIT_RUN(test_report_luns);
+	UNIT_RUN(test_request_sense);
+	UNIT_RUN(test_mode_sense);
+
+	UNIT_RUN(test_read_capacity);
+	UNIT_RUN(test_read);
+	UNIT_RUN(test_read_underflow);
+	UNIT_RUN(test_read_overflow);
+	UNIT_RUN(test_read_out_of_range);
+	UNIT_RUN(test_write_read_back);
+	UNIT_RUN(test_synchronize_cache);
+
+	UNIT_RUN(test_tape_read_block_limits);
+	UNIT_RUN(test_tape_write_read);
+	UNIT_RUN(test_tape_read_longer_than_block);
+	UNIT_RUN(test_tape_read_position);
+
+	UNIT_RUN(test_mmc_read);
+	UNIT_RUN(test_mmc_get_configuration);
+
+	teardown();
+	return unit_done();
+}

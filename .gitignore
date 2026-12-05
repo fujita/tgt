@@ -33,3 +33,6 @@ usr/tgtimg
 
 # cscope files
 cscope.*
+
+# tests
+test/unit/unittest
