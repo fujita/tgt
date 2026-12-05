@@ -180,6 +180,26 @@ class TapeTest(TgtTestCase):
         self.assertEqual(res.data, data)
         self.assertNoResidual(res)
 
+    def test_fixed_read_short_buffer(self):
+        s = self.tape()
+        self.addCleanup(self.set_block_length, s, 0)
+        self.set_block_length(s, 512)
+        data = bytes(range(256)) * 4               # 2 blocks
+        self.assertGood(s.command(tape_write6(2, fixed=True), data=data))
+        self.assertGood(s.command(rewind()))
+
+        # Two blocks do not fit in a buffer for one.
+        res = s.command(tape_read6(2, fixed=True), read_len=512)
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB)
+        res = s.command(tape_read6(2, fixed=True))
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB)
+
+        # Nothing was read, so the position did not move.
+        self.assertEqual(self.read_position(s)[1], 0)
+        res = s.command(tape_read6(2, fixed=True), read_len=len(data))
+        self.assertGood(res)
+        self.assertEqual(res.data, data)
+
 
 if __name__ == "__main__":
     unittest.main()

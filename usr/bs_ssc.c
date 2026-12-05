@@ -382,6 +382,17 @@ static int resp_fixed_read(struct scsi_cmd *cmd, uint8_t *buf, uint32_t length,
 	fd = cmd->dev->fd;
 	ret = 0;
 
+	/*
+	 * Each block is read into the buffer, so all the blocks must fit
+	 * in it. Check this before the read, so that the position does
+	 * not move.
+	 */
+	if ((uint64_t)count * block_length > length) {
+		sense_data_build(cmd, ILLEGAL_REQUEST,
+				 ASC_INVALID_FIELD_IN_CDB);
+		return SAM_STAT_CHECK_CONDITION;
+	}
+
 	for (i = 0; i < count; i++) {
 		if (h->blk_type == BLK_FILEMARK) {
 			uint8_t info[4];

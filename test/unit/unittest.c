@@ -378,6 +378,20 @@ static void tape_cdb_rw(uint8_t *cdb, uint8_t op, uint32_t len)
 	cdb[4] = len;
 }
 
+static void tape_set_block_length(uint32_t len)
+{
+	uint8_t cdb[6] = {MODE_SELECT, 0x10, 0, 0, 12, 0};
+	uint8_t data[12] = {0, 0, 0, 8};
+	struct unit_cmd *cmd;
+
+	data[9] = len >> 16;
+	data[10] = len >> 8;
+	data[11] = len;
+	cmd = run_write(TAPE_TID, cdb, 6, data, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+}
+
 static void test_tape_read_block_limits(void)
 {
 	uint8_t cdb[6] = {READ_BLOCK_LIMITS};
@@ -480,6 +494,48 @@ static void test_tape_read_longer_than_block(void)
 	CHECK_EQ(resid(cmd), 800);
 	CHECK(!memcmp(cmd->in, data, sizeof(data)));
 	unit_cmd_free(cmd);
+}
+
+static void test_tape_fixed_read_short_buffer(void)
+{
+	uint8_t cdb[6], data[1024];
+	struct unit_cmd *cmd;
+	int i;
+
+	for (i = 0; i < sizeof(data); i++)
+		data[i] = i;
+
+	tape_set_block_length(512);
+	tape_rewind();
+	tape_cdb_rw(cdb, WRITE_6, 2);
+	cdb[1] = 1;
+	cmd = run_write(TAPE_TID, cdb, 6, data, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+
+	/* two blocks into a buffer for one: rejected, nothing is read */
+	tape_rewind();
+	tape_cdb_rw(cdb, READ_6, 2);
+	cdb[1] = 1;
+	cmd = run_read(TAPE_TID, cdb, 6, 512);
+	CHECK_EQ(cmd->result, SAM_STAT_CHECK_CONDITION);
+	CHECK_EQ(unit_sense_key(cmd), ILLEGAL_REQUEST);
+	CHECK_EQ(unit_sense_asc(cmd), 0x24);
+	unit_cmd_free(cmd);
+
+	/* no buffer */
+	cmd = run_read(TAPE_TID, cdb, 6, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_CHECK_CONDITION);
+	CHECK_EQ(unit_sense_key(cmd), ILLEGAL_REQUEST);
+	unit_cmd_free(cmd);
+
+	/* the position did not move */
+	cmd = run_read(TAPE_TID, cdb, 6, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK(!memcmp(cmd->in, data, sizeof(data)));
+	unit_cmd_free(cmd);
+
+	tape_set_block_length(0);
 }
 
 static void test_tape_read_position(void)
@@ -633,6 +689,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_tape_write_read);
 	UNIT_RUN(test_tape_read_larger_buffer);
 	UNIT_RUN(test_tape_read_longer_than_block);
+	UNIT_RUN(test_tape_fixed_read_short_buffer);
 	UNIT_RUN(test_tape_read_position);
 
 	UNIT_RUN(test_mmc_read);
