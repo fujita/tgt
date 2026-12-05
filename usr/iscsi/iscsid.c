@@ -1708,8 +1708,14 @@ static int iscsi_scsi_cmd_rx_start(struct iscsi_connection *conn)
 	if (ahs_len) {
 		task->ahs = (uint8_t *) task->extdata + sizeof(req->cdb);
 		conn->req.ahs = task->ahs;
-		conn->req.data = task->data;
-	} else if (data_len)
+	}
+
+	/*
+	 * The buffer holds max(imm_len, data_len) bytes, so the
+	 * immediate data always fits. Set it up even when the
+	 * ExpectedDataTransferLength is 0.
+	 */
+	if (task->data)
 		conn->req.data = task->data;
 
 	if (req->flags & ISCSI_FLAG_CMD_WRITE) {
@@ -2190,6 +2196,15 @@ again:
 			break;
 	case IOSTATE_RX_INIT_AHS:
 		if (conn->state == STATE_SCSI) {
+			/*
+			 * The handler for the opcode sets these when it
+			 * has a buffer for the AHS or the data segment.
+			 * Do not keep the values of the previous PDU.
+			 * They can point to a buffer that is too small
+			 * or already freed.
+			 */
+			conn->req.ahs = NULL;
+			conn->req.data = NULL;
 			ret = iscsi_task_rx_start(conn);
 			if (ret) {
 				conn->state = STATE_CLOSE;
@@ -2207,6 +2222,22 @@ again:
 
 		if (conn->state != STATE_SCSI &&
 		    conn->req.ahssize > INCOMING_BUFSIZE) {
+			conn->state = STATE_CLOSE;
+			return;
+		}
+
+		/*
+		 * iscsi_check_pdu_lengths() rejects an AHS on any PDU
+		 * other than a SCSI Command, and the SCSI Command
+		 * handler always sets up a buffer for its AHS. Close
+		 * the connection instead of receiving into a NULL
+		 * pointer.
+		 */
+		if (conn->state == STATE_SCSI &&
+		    conn->req.ahssize && !conn->req.ahs) {
+			eprintf("internal error: no AHS buffer for a valid"
+				" PDU, opcode %x\n",
+				conn->req.bhs.opcode & ISCSI_OPCODE_MASK);
 			conn->state = STATE_CLOSE;
 			return;
 		}
@@ -2270,6 +2301,19 @@ again:
 					conn->state = STATE_CLOSE;
 					return;
 				}
+			} else if (!conn->req.data) {
+				/*
+				 * A PDU that reaches here passed
+				 * iscsi_check_pdu_lengths(), and its
+				 * handler either sets up a buffer for the
+				 * data segment or rejects the PDU.
+				 */
+				eprintf("internal error: no data buffer"
+					" for a valid PDU, opcode %x\n",
+					conn->req.bhs.opcode &
+					ISCSI_OPCODE_MASK);
+				conn->state = STATE_CLOSE;
+				return;
 			}
 		} else {
 			conn->rx_iostate = IOSTATE_RX_END;
