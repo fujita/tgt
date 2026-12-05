@@ -52,6 +52,17 @@ class TapeTest(TgtTestCase):
         first, last = struct.unpack_from(">II", res.data, 4)
         return res.data[0], first, last
 
+    def test_read_block_limits_short_buffer(self):
+        s = self.tape()
+        res = s.command(read_block_limits(), read_len=4)
+        self.assertGood(res)
+        self.assertEqual(len(res.data), 4)
+        self.assertTrue(res.overflow)
+        self.assertEqual(res.residual, 2)
+
+        # no read buffer at all
+        self.assertGood(s.command(read_block_limits()))
+
     def test_inquiry(self):
         s = self.tape()
         res = s.command(inquiry(96), read_len=96)

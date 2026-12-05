@@ -392,7 +392,22 @@ static void test_tape_read_block_limits(void)
 	/* buffer larger than the 6 byte reply */
 	cmd = run_read(TAPE_TID, cdb, 6, 512);
 	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 6);
+	CHECK_EQ(resid(cmd), 506);
 	CHECK(zero_from(cmd, 6));
+	unit_cmd_free(cmd);
+
+	/* buffer smaller than the reply: no write past it, overflow */
+	cmd = run_read(TAPE_TID, cdb, 6, 4);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 4);
+	CHECK_EQ(resid(cmd), -2);
+	unit_cmd_free(cmd);
+
+	/* no buffer */
+	cmd = run_read(TAPE_TID, cdb, 6, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 0);
 	unit_cmd_free(cmd);
 }
 

@@ -146,7 +146,11 @@ static int ssc_read_block_limit(int host_no, struct scsi_cmd *cmd)
 		put_unaligned_be16(MIN_BLK_SIZE, buf + 4);
 	}
 
-	memcpy(scsi_get_in_buffer(cmd), buf, READ_BLK_LIMITS_SZ);
+	if (scsi_get_in_length(cmd))
+		memcpy(scsi_get_in_buffer(cmd), buf,
+		       min_t(uint32_t, scsi_get_in_length(cmd),
+			     READ_BLK_LIMITS_SZ));
+	scsi_set_in_resid_by_actual(cmd, READ_BLK_LIMITS_SZ);
 	eprintf("In ssc_read_block_limit \n");
 	return SAM_STAT_GOOD;
 }
