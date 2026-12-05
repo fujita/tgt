@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# End-to-end tests for the iSCSI layer: digests and padding.
+# End-to-end tests for the iSCSI layer: digests, padding, and PDUs that
+# tgtd must reject.
 
 import struct
 import unittest
@@ -53,6 +54,21 @@ class IscsiTest(TgtTestCase):
         res = s.command(tur())
         self.assertCheck(res, UNIT_ATTENTION, ASC_POWER_ON_RESET)
         return s
+
+    def send_cmd(self, s, cdb, flags, edtl, ahs=b"", data=b""):
+        """Send a SCSI Command PDU as given; return its ITT."""
+        itt = s._next_itt()
+        bhs = s._bhs(OP_SCSI_CMD, flags | FLAG_F | ATTR_SIMPLE, itt)
+        bhs[8:16] = encode_lun(1)
+        struct.pack_into(">I", bhs, 20, edtl)
+        bhs[32:32 + min(len(cdb), 16)] = cdb[:16]
+        s.send_pdu(bhs, data, ahs=ahs)
+        return itt
+
+    def assertClosed(self, s):
+        """tgtd closed the connection instead of replying."""
+        with self.assertRaises((EOFError, ConnectionError)):
+            s.recv_pdu()
 
     def digest_session(self):
         # A MaxRecvDataSegmentLength of 8192 splits a large read into
@@ -210,6 +226,77 @@ class IscsiTest(TgtTestCase):
             self.assertGood(res)
             self.assertGreater(res.datain_pdus, 1)
             self.assertEqual(res.data, lba_pattern(128 * BLOCK))
+
+    # PDUs that tgtd rejects. RFC 7143 7.7 says that a target that
+    # receives a PDU with a format error "MUST immediately terminate
+    # all transport connections in the session". tgtd closes the
+    # connection.
+
+    def test_logout_with_data(self):
+        # RFC 7143 11.14.2: "For this PDU, TotalAHSLength and
+        # DataSegmentLength MUST be 0."
+        s = self.disk()
+        bhs = s._bhs(OP_LOGOUT_REQ, 0x80, s._next_itt(), immediate=True)
+        s.send_pdu(bhs, bytes(4))
+        self.assertClosed(s)
+
+    def test_tmf_with_data(self):
+        # RFC 7143 11.5.2: "For this PDU, TotalAHSLength and
+        # DataSegmentLength MUST be 0."
+        s = self.disk()
+        bhs = s._bhs(OP_TMF_REQ, 0x80 | TMF_LUN_RESET, s._next_itt(),
+                     immediate=True)
+        bhs[8:16] = encode_lun(1)
+        struct.pack_into(">I", bhs, 20, RESERVED_TAG)
+        s.send_pdu(bhs, bytes(4))
+        self.assertClosed(s)
+
+    def test_ahs_in_nop_out(self):
+        # RFC 7143 11.2.1.5: "The TotalAHSLength is only used in PDUs
+        # that have an AHS and MUST be 0 in all other PDUs." tgtd reads
+        # this as: only a SCSI Command PDU has an AHS.
+        s = self.disk()
+        bhs = s._bhs(OP_NOP_OUT, FLAG_F, s._next_itt(), immediate=True)
+        struct.pack_into(">I", bhs, 20, RESERVED_TAG)
+        s.send_pdu(bhs, ahs=bidi_ahs(0))
+        self.assertClosed(s)
+
+    def test_data_segment_over_mrdsl(self):
+        # RFC 7143 13.12: "The transmitter (initiator or target) is
+        # required to send PDUs with a data segment that does not
+        # exceed MaxRecvDataSegmentLength of the receiver."
+        s = self.disk()
+        bhs = s._bhs(OP_NOP_OUT, FLAG_F, s._next_itt(), immediate=True)
+        struct.pack_into(">I", bhs, 20, RESERVED_TAG)
+        s.send_pdu(bhs, bytes(s.target_mrdsl + 4))
+        self.assertClosed(s)
+
+    def test_immediate_data_without_edtl(self):
+        # The immediate data of a command with an Expected Data
+        # Transfer Length of 0 was received through a stale pointer,
+        # here into the freed buffer of the READ. The check is that
+        # tgtd stays alive (and, with ASan, that nothing is written
+        # outside a buffer).
+        s = self.disk()
+        self.assertGood(s.command(read10(0, 16), read_len=16 * BLOCK))
+        itt = self.send_cmd(s, tur(), 0, 0, data=b"\xa5" * 8192)
+        s._wait(itt, 1, b"")
+        self.assertGood(s.command(tur()))
+
+    def test_edtl_over_int(self):
+        # The Expected Data Transfer Length did not fit in an int, so
+        # no buffer was allocated, and INQUIRY wrote to NULL.
+        s = self.disk()
+        self.send_cmd(s, inquiry(96), FLAG_R, 0x80000060)
+        self.assertClosed(s)
+
+    def test_bidi_read_length_over_int(self):
+        # roundup() of a Bidirectional Read Expected Data Transfer
+        # Length near 0xffffffff wrapped to a small value.
+        s = self.disk()
+        self.send_cmd(s, inquiry(96), FLAG_R | FLAG_W, 0,
+                      ahs=bidi_ahs(0xfffffffd))
+        self.assertClosed(s)
 
 
 if __name__ == "__main__":

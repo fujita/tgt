@@ -85,6 +85,11 @@ def digest_bytes(value):
     return struct.pack("<I", value)
 
 
+def bidi_ahs(read_length):
+    """A Bidirectional Read Expected Data Transfer Length AHS (11.2.2.4)."""
+    return struct.pack(">HBBI", 5, 0x02, 0, read_length)
+
+
 def encode_keys(keys):
     return b"".join(f"{k}={v}".encode() + b"\0" for k, v in keys)
 
