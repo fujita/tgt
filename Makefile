@@ -66,6 +66,17 @@ clean-conf:
 .PHONY: install
 install: install-programs install-doc install-conf install-scripts
 
+# Unit tests (usr/test) and end-to-end tests over iSCSI (test/e2e).
+# Neither needs root.
+.PHONY: test test-unit test-e2e
+test: test-unit test-e2e
+
+test-unit: programs
+	$(MAKE) -C usr test
+
+test-e2e: programs
+	cd test/e2e && python3 -m unittest discover -p 'test_*.py'
+
 .PHONY: rpm
 rpm:
 	@./scripts/build-pkg.sh rpm

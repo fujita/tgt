@@ -1,6 +1,12 @@
 name: ci
 
-on: [pull_request]
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   build_ubuntu:
@@ -30,3 +36,46 @@ jobs:
         working-directory: tgt
         run: |
           make
+  test:
+    name: test
+    runs-on: ubuntu-26.04
+    steps:
+      - name: checking out
+        uses: actions/checkout@v7
+        with:
+          path: tgt
+      - name: build
+        working-directory: tgt
+        run: |
+          make programs
+      - name: unit test
+        working-directory: tgt
+        run: |
+          make test-unit
+      - name: e2e test
+        working-directory: tgt
+        run: |
+          make test-e2e
+  test_asan:
+    name: test with AddressSanitizer
+    runs-on: ubuntu-26.04
+    env:
+      CC: gcc -fsanitize=address -fno-omit-frame-pointer
+      ASAN_OPTIONS: detect_leaks=0
+    steps:
+      - name: checking out
+        uses: actions/checkout@v7
+        with:
+          path: tgt
+      - name: build
+        working-directory: tgt
+        run: |
+          make programs
+      - name: unit test
+        working-directory: tgt
+        run: |
+          make test-unit
+      - name: e2e test
+        working-directory: tgt
+        run: |
+          make test-e2e
