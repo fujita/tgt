@@ -521,6 +521,18 @@ static void tape_rdwr_request(struct scsi_cmd *cmd)
 			count = 1;
 		}
 
+		/*
+		 * Each block is written from the buffer, so the blocks must
+		 * fill it exactly. Check this before the write, so that
+		 * nothing past the buffer is written to the tape.
+		 */
+		if ((uint64_t)count * block_length != length) {
+			sense_data_build(cmd, ILLEGAL_REQUEST,
+					 ASC_INVALID_FIELD_IN_CDB);
+			result = SAM_STAT_CHECK_CONDITION;
+			break;
+		}
+
 		for (i = 0, ret = 0; i < count; i++) {
 			if (append_blk(cmd, buf, block_length,
 				       block_length, BLK_UNCOMPRESS_DATA)) {
@@ -538,16 +550,13 @@ static void tape_rdwr_request(struct scsi_cmd *cmd)
 			count, length, ret, (fixed) ? "Yes" : "No",
 			block_length);
 
+		if (result != SAM_STAT_GOOD)
+			break;
+
 		/* Check for end of media */
 		if (current_size(cmd) > ssc->mam.max_capacity) {
 			sense_data_build(cmd, NO_SENSE|SENSE_EOM,
 						NO_ADDITIONAL_SENSE);
-			result = SAM_STAT_CHECK_CONDITION;
-			break;
-		}
-
-		if (ret != length) {
-			sense_data_build(cmd, MEDIUM_ERROR, ASC_WRITE_ERROR);
 			result = SAM_STAT_CHECK_CONDITION;
 		}
 		break;

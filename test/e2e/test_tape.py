@@ -200,6 +200,18 @@ class TapeTest(TgtTestCase):
         self.assertGood(res)
         self.assertEqual(res.data, data)
 
+    def test_fixed_write_short_buffer(self):
+        s = self.tape()
+        self.addCleanup(self.set_block_length, s, 0)
+        self.set_block_length(s, 512)
+
+        # Two blocks cannot come from a buffer for one.
+        res = s.command(tape_write6(2, fixed=True), data=block(512, b"W"))
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB)
+
+        # Nothing was written.
+        self.assertEqual(self.read_position(s)[1], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

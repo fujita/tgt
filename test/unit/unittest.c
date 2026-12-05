@@ -538,6 +538,33 @@ static void test_tape_fixed_read_short_buffer(void)
 	tape_set_block_length(0);
 }
 
+static void test_tape_fixed_write_short_buffer(void)
+{
+	uint8_t cdb[6], data[512];
+	uint8_t rp[10] = {READ_POSITION};
+	struct unit_cmd *cmd;
+
+	memset(data, 'W', sizeof(data));
+	tape_set_block_length(512);
+	tape_rewind();
+
+	/* two blocks from a buffer for one: rejected, nothing is written */
+	tape_cdb_rw(cdb, WRITE_6, 2);
+	cdb[1] = 1;
+	cmd = run_write(TAPE_TID, cdb, 6, data, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_CHECK_CONDITION);
+	CHECK_EQ(unit_sense_key(cmd), ILLEGAL_REQUEST);
+	CHECK_EQ(unit_sense_asc(cmd), 0x24);
+	unit_cmd_free(cmd);
+
+	cmd = run_read(TAPE_TID, rp, 10, 20);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(get_be32(cmd->in + 4), 0);
+	unit_cmd_free(cmd);
+
+	tape_set_block_length(0);
+}
+
 static void test_tape_read_position(void)
 {
 	uint8_t cdb[10] = {READ_POSITION};
@@ -690,6 +717,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_tape_read_larger_buffer);
 	UNIT_RUN(test_tape_read_longer_than_block);
 	UNIT_RUN(test_tape_fixed_read_short_buffer);
+	UNIT_RUN(test_tape_fixed_write_short_buffer);
 	UNIT_RUN(test_tape_read_position);
 
 	UNIT_RUN(test_mmc_read);
