@@ -195,6 +195,8 @@ struct iscsi_connection {
 
 	unsigned char rx_digest[4];
 	unsigned char tx_digest[4];
+	/* the padding after a received data segment */
+	unsigned char rx_pad[4];
 
 	int auth_state;
 	union {

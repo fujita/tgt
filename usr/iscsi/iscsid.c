@@ -60,6 +60,8 @@ enum {
 	IOSTATE_RX_CHECK_HDIGEST,
 	IOSTATE_RX_INIT_DATA,
 	IOSTATE_RX_DATA,
+	IOSTATE_RX_INIT_PAD,
+	IOSTATE_RX_PAD,
 	IOSTATE_RX_INIT_DDIGEST,
 	IOSTATE_RX_DDIGEST,
 	IOSTATE_RX_CHECK_DDIGEST,
@@ -2173,6 +2175,12 @@ nodata:
 	return -EAGAIN;
 }
 
+/* The number of padding bytes after a data segment of len bytes. */
+static int pad_len(struct iscsi_connection *conn, int len)
+{
+	return -len & (conn->tp->data_padding - 1);
+}
+
 static int do_recv(struct iscsi_connection *conn, int next_state)
 {
 	int ret, opcode;
@@ -2314,14 +2322,19 @@ again:
 		}
 		conn->rx_iostate = IOSTATE_RX_INIT_DATA;
 	case IOSTATE_RX_INIT_DATA:
-		conn->rx_size = roundup(conn->req.datasize,
-					conn->tp->data_padding);
+		/*
+		 * Only the data segment goes to conn->req.data. The
+		 * padding after it goes to conn->rx_pad, so that a buffer
+		 * for the data segment needs no room for the padding.
+		 */
+		conn->rx_size = conn->req.datasize;
 		if (conn->rx_size) {
 			conn->rx_iostate = IOSTATE_RX_DATA;
 			conn->rx_buffer = conn->req.data;
 
 			if (conn->state != STATE_SCSI) {
-				if (conn->req.ahssize + conn->rx_size >
+				if (conn->req.ahssize + conn->rx_size +
+				    pad_len(conn, conn->rx_size) >
 				    INCOMING_BUFSIZE) {
 					conn->state = STATE_CLOSE;
 					return;
@@ -2345,6 +2358,21 @@ again:
 			break;
 		}
 	case IOSTATE_RX_DATA:
+		ret = do_recv(conn, pad_len(conn, conn->req.datasize) ?
+			      IOSTATE_RX_INIT_PAD :
+			      ddigest ? IOSTATE_RX_INIT_DDIGEST :
+			      IOSTATE_RX_END);
+		if (ret <= 0)
+			break;
+		if (conn->rx_iostate == IOSTATE_RX_INIT_DDIGEST)
+			goto again;
+		if (conn->rx_iostate != IOSTATE_RX_INIT_PAD)
+			break;
+	case IOSTATE_RX_INIT_PAD:
+		conn->rx_buffer = conn->rx_pad;
+		conn->rx_size = pad_len(conn, conn->req.datasize);
+		conn->rx_iostate = IOSTATE_RX_PAD;
+	case IOSTATE_RX_PAD:
 		ret = do_recv(conn, ddigest ?
 			      IOSTATE_RX_INIT_DDIGEST : IOSTATE_RX_END);
 		if (ret <= 0 || conn->rx_iostate != IOSTATE_RX_INIT_DDIGEST)
@@ -2358,10 +2386,15 @@ again:
 		if (ret <= 0 || conn->rx_iostate != IOSTATE_RX_CHECK_DDIGEST)
 			break;
 	case IOSTATE_RX_CHECK_DDIGEST:
+		/*
+		 * RFC 7143 13.1: "Padding bytes, when present in a
+		 * segment covered by a CRC, SHOULD be set to 0 and are
+		 * included in the CRC."
+		 */
 		crc = ~0;
-		crc = crc32c(crc, conn->req.data,
-			     roundup(conn->req.datasize,
-				     conn->tp->data_padding));
+		crc = crc32c(crc, conn->req.data, conn->req.datasize);
+		crc = crc32c(crc, conn->rx_pad,
+			     pad_len(conn, conn->req.datasize));
 		crc = ~crc;
 		conn->rx_iostate = IOSTATE_RX_END;
 		if (*((uint32_t *)conn->rx_digest) != crc) {

@@ -58,10 +58,6 @@ class ProtocolError(Exception):
     pass
 
 
-def pad4(data):
-    return data + b"\0" * (-len(data) % 4)
-
-
 def _crc32c_table():
     table = []
     for i in range(256):
@@ -236,7 +232,13 @@ class Session:
             buf += chunk
         return bytes(buf)
 
-    def send_pdu(self, bhs, data=b"", ahs=b""):
+    def send_pdu(self, bhs, data=b"", ahs=b"", pad=None, data_digest=None):
+        """Send one PDU.
+
+        pad gives the padding bytes after the data segment; they are
+        zero by default. data_digest gives the value of the data
+        digest instead of the CRC of the data segment and its padding.
+        """
         bhs = bytearray(bhs)
         assert len(bhs) == 48 and len(ahs) % 4 == 0
         bhs[4] = len(ahs) // 4
@@ -246,10 +248,15 @@ class Session:
         if self.header_digest:
             out += digest_bytes(crc32c(hdr))
         if data:
-            seg = pad4(data)
+            if pad is None:
+                pad = bytes(-len(data) % 4)
+            assert len(pad) == -len(data) % 4
+            seg = data + pad
             out += seg
             if self.data_digest:
-                out += digest_bytes(crc32c(seg))
+                if data_digest is None:
+                    data_digest = crc32c(seg)
+                out += digest_bytes(data_digest)
         self.sock.sendall(out)
 
     def _recv_digest(self, covered, what):
