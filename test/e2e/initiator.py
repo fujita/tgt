@@ -106,12 +106,10 @@ def encode_lun(lun):
 
 
 class Pdu:
-    def __init__(self, bhs, ahs, data, pad=b""):
+    def __init__(self, bhs, ahs, data):
         self.bhs = bhs
         self.ahs = ahs
         self.data = data
-        # The padding bytes after the data segment, as received.
-        self.pad = pad
 
     @property
     def opcode(self):
@@ -275,7 +273,11 @@ class Session:
         seg = self._recvn(dlen + (-dlen % 4))
         if dlen and self.data_digest:
             self._recv_digest(seg, "data")
-        pdu = Pdu(bhs, ahs, seg[:dlen], seg[dlen:])
+        # RFC 7143 11.1: "The padding bytes SHOULD be sent as 0." tgtd
+        # sends 0, so check it.
+        if any(seg[dlen:]):
+            raise ProtocolError(f"padding {seg[dlen:].hex()} is not 0")
+        pdu = Pdu(bhs, ahs, seg[:dlen])
         if pdu.opcode == OP_REJECT:
             raise ProtocolError(f"reject, reason {bhs[2]:#x}")
         return pdu

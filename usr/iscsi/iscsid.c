@@ -49,6 +49,12 @@ LIST_HEAD(iscsi_portals_list);
 
 char *portal_arguments;
 
+/*
+ * The padding bytes sent after a data segment. Nothing writes to it,
+ * so it is always zero.
+ */
+static unsigned char tx_pad[4];
+
 enum {
 	IOSTATE_FREE,
 
@@ -74,6 +80,8 @@ enum {
 	IOSTATE_TX_HDIGEST,
 	IOSTATE_TX_INIT_DATA,
 	IOSTATE_TX_DATA,
+	IOSTATE_TX_INIT_PAD,
+	IOSTATE_TX_PAD,
 	IOSTATE_TX_INIT_DDIGEST,
 	IOSTATE_TX_DDIGEST,
 	IOSTATE_TX_END,
@@ -2539,23 +2547,35 @@ again:
 		if (ret < 0)
 			break;
 	case IOSTATE_TX_INIT_DATA:
+		/*
+		 * Only the data segment is sent from conn->rsp.data. The
+		 * padding after it is sent from tx_pad, so that the buffer
+		 * of the data segment is not written.
+		 */
 		if (conn->rsp.datasize) {
-			int pad;
-
 			conn->tx_iostate = IOSTATE_TX_DATA;
 			conn->tx_buffer = conn->rsp.data;
 			conn->tx_size = conn->rsp.datasize;
-			pad = conn->tx_size & (conn->tp->data_padding - 1);
-			if (pad) {
-				pad = PAD_WORD_LEN - pad;
-				memset(conn->tx_buffer + conn->tx_size, 0, pad);
-				conn->tx_size += pad;
-			}
 		} else
 			conn->tx_iostate = IOSTATE_TX_END;
 		if (conn->tx_iostate != IOSTATE_TX_DATA)
 			break;
 	case IOSTATE_TX_DATA:
+		ret = do_send(conn, pad_len(conn, conn->rsp.datasize) ?
+			      IOSTATE_TX_INIT_PAD :
+			      ddigest ? IOSTATE_TX_INIT_DDIGEST :
+			      IOSTATE_TX_END);
+		if (ret < 0)
+			goto out;
+		if (conn->tx_iostate == IOSTATE_TX_INIT_DDIGEST)
+			goto again;
+		if (conn->tx_iostate != IOSTATE_TX_INIT_PAD)
+			break;
+	case IOSTATE_TX_INIT_PAD:
+		conn->tx_buffer = tx_pad;
+		conn->tx_size = pad_len(conn, conn->rsp.datasize);
+		conn->tx_iostate = IOSTATE_TX_PAD;
+	case IOSTATE_TX_PAD:
 		ret = do_send(conn, ddigest ?
 			      IOSTATE_TX_INIT_DDIGEST : IOSTATE_TX_END);
 		if (ret < 0)
@@ -2564,9 +2584,8 @@ again:
 			break;
 	case IOSTATE_TX_INIT_DDIGEST:
 		crc = ~0;
-		crc = crc32c(crc, conn->rsp.data,
-			     roundup(conn->rsp.datasize,
-				     conn->tp->data_padding));
+		crc = crc32c(crc, conn->rsp.data, conn->rsp.datasize);
+		crc = crc32c(crc, tx_pad, pad_len(conn, conn->rsp.datasize));
 		*(uint32_t *)conn->tx_digest = ~crc;
 		conn->tx_iostate = IOSTATE_TX_DDIGEST;
 		conn->tx_buffer = conn->tx_digest;

@@ -188,6 +188,29 @@ class IscsiTest(TgtTestCase):
                 s, 1503, data, [(0, 511), (511, 1)],
                 data_digest=lambda seg, pad: crc32c(seg + bytes(len(pad))))
 
+    # Padding after a sent data segment
+
+    def test_nop_padding(self):
+        # The data segment of the NOP-In has the size of the ping data,
+        # so its padding does not fit in the buffer of the data.
+        for params in (None, DIGESTS):
+            s = self.session(TARGET, params=params)
+            for n in (1, 2, 3, 5):
+                data = bytes(0x80 | i for i in range(n))
+                self.assertEqual(s.nop(data), data)
+
+    def test_read_padding(self):
+        # With a MaxRecvDataSegmentLength that is not a multiple of 4,
+        # each Data-In PDU but the last one has padding, and the next
+        # byte of the read data follows it in the buffer.
+        for params in (None, DIGESTS):
+            s = self.disk(params=(params or []) + [
+                ("MaxRecvDataSegmentLength", "8191")])
+            res = s.command(read10(0, 128), read_len=128 * BLOCK)
+            self.assertGood(res)
+            self.assertGreater(res.datain_pdus, 1)
+            self.assertEqual(res.data, lba_pattern(128 * BLOCK))
+
 
 if __name__ == "__main__":
     unittest.main()
