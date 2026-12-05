@@ -1636,12 +1636,93 @@ static int iscsi_task_queue(struct iscsi_task *task)
 	return 0;
 }
 
+/*
+ * Check the fields of a SCSI Command BHS that RFC 7143 restricts. A
+ * PDU that breaks these rules is a format error, and the connection
+ * is closed.
+ */
+static int iscsi_scsi_cmd_check_bhs(struct iscsi_connection *conn)
+{
+	struct iscsi_cmd *req = (struct iscsi_cmd *) &conn->req.bhs;
+	int final = req->flags & ISCSI_FLAG_CMD_FINAL;
+	int read = req->flags & ISCSI_FLAG_CMD_READ;
+	int write = req->flags & ISCSI_FLAG_CMD_WRITE;
+	uint32_t edtl = ntohl(req->data_length);
+	uint32_t dlength = ntoh24(req->dlength);
+	uint32_t first_burst =
+		conn->session_param[ISCSI_PARAM_FIRST_BURST].val;
+
+	/*
+	 * RFC 7143 11.3.1: "At least one of the W and F bits MUST be
+	 * set to 1."
+	 */
+	if (!write && !final) {
+		eprintf("neither W nor F is set\n");
+		return -EINVAL;
+	}
+
+	/*
+	 * RFC 7143 11.3.1: R and W "MUST NOT both be 0 when the
+	 * Expected Data Transfer Length and/or Bidirectional Read
+	 * Expected Data Transfer Length are not 0". The bidirectional
+	 * length is in the AHS and is checked when the AHS is parsed.
+	 */
+	if (edtl && !read && !write) {
+		eprintf("expected data length %u without R or W\n", edtl);
+		return -EINVAL;
+	}
+
+	/*
+	 * RFC 7143 11.3.4: "If the Expected Data Transfer Length for a
+	 * write and the length of the immediate data part that follows
+	 * the command (if any) are the same, then no more data PDUs are
+	 * expected to follow.  In this case, the F bit MUST be set to
+	 * 1."
+	 */
+	if (write && dlength && dlength == edtl && !final) {
+		eprintf("all data is immediate, but F is not set\n");
+		return -EINVAL;
+	}
+
+	/*
+	 * RFC 7143 4.2.5.2: "It is also an error for an initiator to
+	 * send more unsolicited data, whether immediate or as separate
+	 * PDUs, than FirstBurstLength."
+	 */
+	if (dlength > first_burst) {
+		eprintf("immediate data %u over FirstBurstLength %u\n",
+			dlength, first_burst);
+		return -EINVAL;
+	}
+
+	/*
+	 * RFC 7143 does not say this directly. 4.2.5.2: "Immediate
+	 * data are assumed to originate at offset 0 in the initiator
+	 * SCSI write-buffer (outgoing data buffer)." We read this as:
+	 * immediate data is the start of the data to write, so it
+	 * cannot be longer than the Expected Data Transfer Length. LIO
+	 * rejects it too.
+	 */
+	if (dlength > edtl) {
+		eprintf("immediate data %u over expected data length %u\n",
+			dlength, edtl);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
 static int iscsi_scsi_cmd_rx_start(struct iscsi_connection *conn)
 {
 	struct iscsi_cmd *req = (struct iscsi_cmd *) &conn->req.bhs;
 	struct iscsi_task *task;
 	int ahs_len, ext_len;
 	uint32_t imm_len, data_len;
+	int err;
+
+	err = iscsi_scsi_cmd_check_bhs(conn);
+	if (err)
+		return err;
 
 	/*
 	 * The buffer size and task->len are int. Reject an
@@ -1753,6 +1834,8 @@ static int iscsi_scsi_cmd_rx_done(struct iscsi_task *task)
 	struct iscsi_ecdb_ahdr *ecdb = NULL;
 	uint8_t *ahs = conn->req.ahs;
 	int remaining = req->hlength * 4;
+	int bidi = (req->flags & ISCSI_FLAG_CMD_READ) &&
+		(req->flags & ISCSI_FLAG_CMD_WRITE);
 	int found_bidi = 0;
 	uint32_t bidi_len = 0;
 
@@ -1838,6 +1921,25 @@ static int iscsi_scsi_cmd_rx_done(struct iscsi_task *task)
 		remaining -= size;
 	}
 
+	/*
+	 * RFC 7143 11.3.4: "For bidirectional operations, an additional
+	 * header segment MUST be present in the header sequence that
+	 * indicates the Bidirectional Read Expected Data Transfer
+	 * Length." And 11.3.1: R and W "MUST NOT both be 0 when the
+	 * Expected Data Transfer Length and/or Bidirectional Read
+	 * Expected Data Transfer Length are not 0".
+	 */
+	if (bidi && !found_bidi) {
+		eprintf("bidirectional command without its AHS\n");
+		return -EINVAL;
+	}
+	if (bidi_len && !(req->flags & (ISCSI_FLAG_CMD_READ |
+					ISCSI_FLAG_CMD_WRITE))) {
+		eprintf("bidirectional read length %u without R or W\n",
+			bidi_len);
+		return -EINVAL;
+	}
+
 	if (ecdb) {
 		/*
 		 * The CDB is built in task->extdata. The AHS was received
@@ -1859,8 +1961,7 @@ static int iscsi_scsi_cmd_rx_done(struct iscsi_task *task)
 	 * for DATA_BIDIRECTIONAL in iscsi_scsi_cmd_execute(). The buffer
 	 * is freed with the task.
 	 */
-	if (bidi_len && (req->flags & ISCSI_FLAG_CMD_READ) &&
-	    (req->flags & ISCSI_FLAG_CMD_WRITE)) {
+	if (bidi && bidi_len) {
 		void *buf;
 
 		dprintf("bidi read len %u\n", bidi_len);

@@ -55,10 +55,12 @@ class IscsiTest(TgtTestCase):
         self.assertCheck(res, UNIT_ATTENTION, ASC_POWER_ON_RESET)
         return s
 
-    def send_cmd(self, s, cdb, flags, edtl, ahs=b"", data=b""):
+    def send_cmd(self, s, cdb, flags, edtl, ahs=b"", data=b"", final=True):
         """Send a SCSI Command PDU as given; return its ITT."""
         itt = s._next_itt()
-        bhs = s._bhs(OP_SCSI_CMD, flags | FLAG_F | ATTR_SIMPLE, itt)
+        if final:
+            flags |= FLAG_F
+        bhs = s._bhs(OP_SCSI_CMD, flags | ATTR_SIMPLE, itt)
         bhs[8:16] = encode_lun(1)
         struct.pack_into(">I", bhs, 20, edtl)
         bhs[32:32 + min(len(cdb), 16)] = cdb[:16]
@@ -456,14 +458,69 @@ class IscsiTest(TgtTestCase):
     def test_immediate_data_without_edtl(self):
         # The immediate data of a command with an Expected Data
         # Transfer Length of 0 was received through a stale pointer,
-        # here into the freed buffer of the READ. The check is that
-        # tgtd stays alive (and, with ASan, that nothing is written
-        # outside a buffer).
+        # here into the freed buffer of the READ. Immediate data longer
+        # than the Expected Data Transfer Length is now rejected.
         s = self.disk()
         self.assertGood(s.command(read10(0, 16), read_len=16 * BLOCK))
-        itt = self.send_cmd(s, tur(), 0, 0, data=b"\xa5" * 8192)
-        s._wait(itt, 1, b"")
-        self.assertGood(s.command(tur()))
+        self.send_cmd(s, tur(), 0, 0, data=b"\xa5" * 8192)
+        self.assertClosed(s)
+
+    def test_immediate_data_over_edtl(self):
+        # tgtd sent an R2T for a negative length.
+        s = self.disk()
+        self.send_cmd(s, write10(1600, 1), FLAG_W, BLOCK,
+                      data=bytes(2 * BLOCK))
+        self.assertClosed(s)
+
+    def test_immediate_data_over_first_burst(self):
+        # RFC 7143 4.2.5.2: "It is also an error for an initiator to
+        # send more unsolicited data, whether immediate or as separate
+        # PDUs, than FirstBurstLength."
+        s = self.disk(params=[("FirstBurstLength", "512")])
+        self.send_cmd(s, write10(1600, 2), FLAG_W, 2 * BLOCK,
+                      data=bytes(2 * BLOCK))
+        self.assertClosed(s)
+
+    def test_neither_w_nor_f(self):
+        # RFC 7143 11.3.1: "At least one of the W and F bits MUST be
+        # set to 1."
+        s = self.disk()
+        self.send_cmd(s, tur(), 0, 0, final=False)
+        self.assertClosed(s)
+
+    def test_edtl_without_r_or_w(self):
+        # RFC 7143 11.3.1: R and W "MUST NOT both be 0 when the
+        # Expected Data Transfer Length and/or Bidirectional Read
+        # Expected Data Transfer Length are not 0".
+        s = self.disk()
+        self.send_cmd(s, tur(), 0, BLOCK)
+        self.assertClosed(s)
+
+    def test_bidi_read_length_without_r_or_w(self):
+        s = self.disk()
+        self.send_cmd(s, tur(), 0, 0, ahs=bidi_ahs(96))
+        self.assertClosed(s)
+
+    def test_all_immediate_data_without_f(self):
+        # RFC 7143 11.3.4: "If the Expected Data Transfer Length for a
+        # write and the length of the immediate data part that follows
+        # the command (if any) are the same, then no more data PDUs are
+        # expected to follow.  In this case, the F bit MUST be set to
+        # 1."
+        s = self.disk()
+        self.send_cmd(s, write10(1600, 1), FLAG_W, BLOCK,
+                      data=bytes(BLOCK), final=False)
+        self.assertClosed(s)
+
+    def test_bidi_without_ahs(self):
+        # RFC 7143 11.3.4: "For bidirectional operations, an additional
+        # header segment MUST be present in the header sequence that
+        # indicates the Bidirectional Read Expected Data Transfer
+        # Length."
+        s = self.disk()
+        self.send_cmd(s, inquiry(96), FLAG_R | FLAG_W, BLOCK,
+                      data=bytes(BLOCK))
+        self.assertClosed(s)
 
     def test_edtl_over_int(self):
         # The Expected Data Transfer Length did not fit in an int, so
