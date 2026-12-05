@@ -85,6 +85,17 @@ def digest_bytes(value):
     return struct.pack("<I", value)
 
 
+def ext_cdb_ahs(cdb, length=None):
+    """An Extended CDB AHS (11.2.2.3) for the bytes of cdb after 16.
+
+    length overrides the AHSLength field, which is CDBLength - 15.
+    """
+    if length is None:
+        length = len(cdb) - 15
+    ahs = struct.pack(">HBB", length, 0x01, 0) + cdb[16:]
+    return ahs + bytes(-len(ahs) % 4)
+
+
 def bidi_ahs(read_length):
     """A Bidirectional Read Expected Data Transfer Length AHS (11.2.2.4)."""
     return struct.pack(">HBBI", 5, 0x02, 0, read_length)

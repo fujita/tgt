@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# End-to-end tests for the iSCSI layer: digests, padding, and PDUs that
-# tgtd must reject.
+# End-to-end tests for the iSCSI layer: digests, padding, AHS, and PDUs
+# that tgtd must reject.
 
 import struct
 import unittest
@@ -226,6 +226,67 @@ class IscsiTest(TgtTestCase):
             self.assertGood(res)
             self.assertGreater(res.datain_pdus, 1)
             self.assertEqual(res.data, lba_pattern(128 * BLOCK))
+
+    # AHS in a SCSI Command
+
+    # A 32-byte CDB. tgtd has no command for it, but it is parsed and
+    # rejected at the SCSI level.
+    VARLEN_CDB = bytes([0x7f]) + bytes(31)
+
+    def test_extended_cdb(self):
+        s = self.disk()
+        cdb = self.VARLEN_CDB
+        itt = self.send_cmd(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb))
+        res = s._wait(itt, 1, b"")
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_INVALID_OP_CODE)
+        self.assertGood(s.command(tur()))
+
+    def test_bidi(self):
+        # INQUIRY reads 66 bytes of the 96 in the AHS. The 512 bytes
+        # to write are sent as immediate data.
+        s = self.disk()
+        itt = self.send_cmd(s, inquiry(96), FLAG_R | FLAG_W, 512,
+                            ahs=bidi_ahs(96), data=bytes(512))
+        res = s._wait(itt, 1, b"")
+        self.assertGood(res)
+        self.assertEqual(len(res.data), 66)
+        self.assertTrue(res.flags & RSP_BIDI_U)
+        self.assertEqual(res.bidi_residual, 30)
+
+    def test_extended_cdb_and_bidi(self):
+        # The Bidirectional Read Expected Data Transfer Length AHS
+        # follows the Extended CDB AHS. The command fails, but the data
+        # sent plus the bidirectional residual is the read length in
+        # the second AHS only if tgtd found it.
+        s = self.disk()
+        cdb = self.VARLEN_CDB
+        itt = self.send_cmd(s, cdb, FLAG_R | FLAG_W, 512,
+                            ahs=ext_cdb_ahs(cdb) + bidi_ahs(96),
+                            data=bytes(512))
+        res = s._wait(itt, 1, b"")
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_INVALID_OP_CODE)
+        self.assertEqual(len(res.data) + res.bidi_residual, 96)
+
+    def test_extended_cdb_longer_than_ahs(self):
+        # The AHSLength says 100 bytes, but the AHS has 20.
+        s = self.disk()
+        cdb = self.VARLEN_CDB
+        self.send_cmd(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb, length=100))
+        self.assertClosed(s)
+
+    def test_extended_cdb_too_long(self):
+        # tgtd takes a CDB of up to 260 bytes.
+        s = self.disk()
+        cdb = bytes([0x7f]) + bytes(263)
+        self.send_cmd(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb))
+        self.assertClosed(s)
+
+    def test_extended_cdb_ahslength_0(self):
+        # AHSLength 0 does not even cover the reserved byte.
+        s = self.disk()
+        cdb = self.VARLEN_CDB
+        self.send_cmd(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb[:16], length=0))
+        self.assertClosed(s)
 
     # PDUs that tgtd rejects. RFC 7143 7.7 says that a target that
     # receives a PDU with a format error "MUST immediately terminate
