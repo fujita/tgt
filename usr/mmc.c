@@ -277,7 +277,8 @@ static int mmc_read_toc(int host_no, struct scsi_cmd *cmd)
 	memcpy(scsi_get_in_buffer(cmd), data,
 	       min(scsi_get_in_length(cmd), (uint32_t) sizeof(buf)));
 
-	scsi_set_in_resid_by_actual(cmd, data[1]);
+	/* The TOC Data Length field does not count its own 2 bytes. */
+	scsi_set_in_resid_by_actual(cmd, get_unaligned_be16(data) + 2);
 
 	return SAM_STAT_GOOD;
 }

@@ -58,12 +58,32 @@ class MmcTest(TgtTestCase):
         s = self.cd()
         res = s.command(read_toc(1024), read_len=1024)
         self.assertGood(res)
+        # The TOC Data Length field does not count its own 2 bytes.
+        self.assertEqual(struct.unpack_from(">H", res.data)[0] + 2,
+                         len(res.data))
+        # Header, the track 1 descriptor and the lead-out descriptor.
+        self.assertEqual(len(res.data), 20)
         # First and last track: a single track disk.
         self.assertEqual(res.data[2:4], b"\x01\x01")
-        # Track 1 descriptor.
         self.assertEqual(res.data[6], 1)
+        # The lead-out starts after the last block.
+        self.assertEqual(res.data[14], 0xaa)
+        self.assertEqual(struct.unpack_from(">I", res.data, 16)[0], BLOCKS)
         self.assertTrue(res.underflow)
-        self.assertEqual(res.residual, 1024 - len(res.data))
+        self.assertEqual(res.residual, 1024 - 20)
+
+    def test_read_toc_session_info(self):
+        s = self.cd()
+        res = s.command(read_toc(1024, fmt=1), read_len=1024)
+        self.assertGood(res)
+        self.assertEqual(struct.unpack_from(">H", res.data)[0] + 2,
+                         len(res.data))
+        # Header and the descriptor of the first track in the last
+        # session.
+        self.assertEqual(len(res.data), 12)
+        self.assertEqual(res.data[2:4], b"\x01\x01")
+        self.assertEqual(res.data[6], 1)
+        self.assertEqual(res.residual, 1024 - 12)
 
     def test_get_configuration(self):
         s = self.cd()

@@ -425,6 +425,24 @@ static void test_mmc_read(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_mmc_read_toc(void)
+{
+	uint8_t cdb[10] = {READ_TOC};
+	struct unit_cmd *cmd;
+
+	put_be16(cdb + 7, 1024);
+	cmd = run_read(MMC_TID, cdb, 10, 1024);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	/* TOC Data Length does not count its own 2 bytes */
+	CHECK_EQ(cmd->in[0] << 8 | cmd->in[1], 18);
+	CHECK_EQ(transfer_len(cmd), 20);
+	CHECK_EQ(resid(cmd), 1024 - 20);
+	/* lead-out: track 0xaa, starts after the last block */
+	CHECK_EQ(cmd->in[14], 0xaa);
+	CHECK_EQ(get_be32(cmd->in + 16), 512);
+	unit_cmd_free(cmd);
+}
+
 static void test_mmc_get_configuration(void)
 {
 	uint8_t cdb[10] = {GET_CONFIGURATION};
@@ -517,6 +535,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_tape_read_position);
 
 	UNIT_RUN(test_mmc_read);
+	UNIT_RUN(test_mmc_read_toc);
 	UNIT_RUN(test_mmc_get_configuration);
 
 	teardown();
