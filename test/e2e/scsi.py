@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# CDB builders and constants for the end-to-end tests.
+
+import struct
+
+# Sense keys
+NO_SENSE = 0x0
+NOT_READY = 0x2
+MEDIUM_ERROR = 0x3
+ILLEGAL_REQUEST = 0x5
+UNIT_ATTENTION = 0x6
+BLANK_CHECK = 0x8
+
+# Additional sense codes
+ASC_NONE = 0x00
+ASC_LBA_OUT_OF_RANGE = 0x21
+ASC_INVALID_OP_CODE = 0x20
+ASC_INVALID_FIELD_IN_CDB = 0x24
+ASC_POWER_ON_RESET = 0x29
+
+# Device types
+TYPE_DISK = 0x00
+TYPE_TAPE = 0x01
+TYPE_MMC = 0x05
+
+
+def tur():
+    """TEST UNIT READY"""
+    return bytes(6)
+
+
+def inquiry(alloc, evpd=False, page=0):
+    return struct.pack(">BBBHB", 0x12, 1 if evpd else 0, page, alloc, 0)
+
+
+def request_sense(alloc):
+    return bytes([0x03, 0, 0, 0, alloc, 0])
+
+
+def report_luns(alloc):
+    return struct.pack(">BBBBBBIBB", 0xa0, 0, 0, 0, 0, 0, alloc, 0, 0)
+
+
+def read_capacity10():
+    return bytes([0x25]) + bytes(9)
+
+
+def read_capacity16(alloc=32):
+    return struct.pack(">BBQIBB", 0x9e, 0x10, 0, alloc, 0, 0)
+
+
+def mode_sense6(page, alloc, dbd=False, subpage=0):
+    return bytes([0x1a, 0x08 if dbd else 0, page, subpage, alloc, 0])
+
+
+def mode_sense10(page, alloc, dbd=False, subpage=0):
+    return struct.pack(">BBBBBBBHB", 0x5a, 0x08 if dbd else 0, page, subpage,
+                       0, 0, 0, alloc, 0)
+
+
+def mode_select6(length, pf=True):
+    return bytes([0x15, 0x10 if pf else 0, 0, 0, length, 0])
+
+
+def read6(lba, blocks):
+    return struct.pack(">BBHBB", 0x08, (lba >> 16) & 0x1f, lba & 0xffff,
+                       blocks & 0xff, 0)
+
+
+def write6(lba, blocks):
+    return struct.pack(">BBHBB", 0x0a, (lba >> 16) & 0x1f, lba & 0xffff,
+                       blocks & 0xff, 0)
+
+
+def read10(lba, blocks):
+    return struct.pack(">BBIBHB", 0x28, 0, lba, 0, blocks, 0)
+
+
+def write10(lba, blocks):
+    return struct.pack(">BBIBHB", 0x2a, 0, lba, 0, blocks, 0)
+
+
+def read12(lba, blocks):
+    return struct.pack(">BBIIBB", 0xa8, 0, lba, blocks, 0, 0)
+
+
+def write12(lba, blocks):
+    return struct.pack(">BBIIBB", 0xaa, 0, lba, blocks, 0, 0)
+
+
+def read16(lba, blocks):
+    return struct.pack(">BBQIBB", 0x88, 0, lba, blocks, 0, 0)
+
+
+def write16(lba, blocks):
+    return struct.pack(">BBQIBB", 0x8a, 0, lba, blocks, 0, 0)
+
+
+def verify10(lba, blocks, bytchk=False):
+    return struct.pack(">BBIBHB", 0x2f, 0x02 if bytchk else 0, lba, 0,
+                       blocks, 0)
+
+
+def synchronize_cache10():
+    return bytes([0x35]) + bytes(9)
+
+
+def reserve6():
+    return bytes([0x16]) + bytes(5)
+
+
+def release6():
+    return bytes([0x17]) + bytes(5)
+
+
+# Tape (SSC)
+
+def rewind():
+    return bytes([0x01]) + bytes(5)
+
+
+def read_block_limits():
+    return bytes([0x05]) + bytes(5)
+
+
+def tape_read6(length, fixed=False, sili=False):
+    flags = (0x01 if fixed else 0) | (0x02 if sili else 0)
+    return bytes([0x08, flags]) + length.to_bytes(3, "big") + b"\0"
+
+
+def tape_write6(length, fixed=False):
+    return bytes([0x0a, 0x01 if fixed else 0]) + length.to_bytes(3, "big") + \
+        b"\0"
+
+
+def write_filemarks6(count):
+    return bytes([0x10, 0]) + count.to_bytes(3, "big") + b"\0"
+
+
+SPACE_BLOCKS = 0
+SPACE_FILEMARKS = 1
+SPACE_EOD = 3
+
+
+def space6(code, count):
+    return bytes([0x11, code]) + (count & 0xffffff).to_bytes(3, "big") + b"\0"
+
+
+def read_position(service_action=0, alloc=0):
+    return struct.pack(">BB5xHB", 0x34, service_action, alloc, 0)
+
+
+def load_unload(load=True):
+    return bytes([0x1b, 0, 0, 0, 0x01 if load else 0, 0])
+
+
+# MMC
+
+def read_toc(alloc, msf=False, fmt=0, track=0):
+    return struct.pack(">BBBBBBBHB", 0x43, 0x02 if msf else 0, fmt, 0, 0, 0,
+                       track, alloc, 0)
+
+
+def get_configuration(alloc, rt=0, start=0):
+    return struct.pack(">BBHBBBHB", 0x46, rt, start, 0, 0, 0, alloc, 0)
+
+
+def mode_block_descriptor(block_length, density=0, blocks=0):
+    return struct.pack(">BBHBBH", density, (blocks >> 16) & 0xff,
+                       blocks & 0xffff, 0, (block_length >> 16) & 0xff,
+                       block_length & 0xffff)

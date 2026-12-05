@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# End-to-end tests for a CD/DVD (MMC) LU over iSCSI.
+
+import struct
+import unittest
+
+from harness import TgtTestCase, make_image, lba_pattern
+from scsi import *
+
+CD = "iqn.2026-12.org.tgt.test:cd"
+BLOCK = 2048
+BLOCKS = 512
+
+
+def blocks_of(lba, count):
+    return lba_pattern((lba + count) * BLOCK, BLOCK)[lba * BLOCK:]
+
+
+class MmcTest(TgtTestCase):
+
+    @classmethod
+    def setup_targets(cls, tgtd):
+        img = tgtd.path("cd.iso")
+        make_image(img, BLOCKS * BLOCK, lambda n: lba_pattern(n, BLOCK))
+        tgtd.new_target(1, CD)
+        tgtd.new_lun(1, 1, img, "--device-type", "cd")
+
+    def cd(self):
+        s = self.session(CD)
+        res = s.command(tur())
+        self.assertCheck(res, UNIT_ATTENTION, ASC_POWER_ON_RESET)
+        return s
+
+    def test_inquiry(self):
+        s = self.cd()
+        res = s.command(inquiry(96), read_len=96)
+        self.assertGood(res)
+        self.assertEqual(res.data[0] & 0x1f, TYPE_MMC)
+        self.assertEqual(res.data[16:32], b"VIRTUAL-CDROM   ")
+
+    def test_read_capacity(self):
+        s = self.cd()
+        res = s.command(read_capacity10(), read_len=8)
+        self.assertGood(res)
+        self.assertEqual(struct.unpack(">II", res.data), (BLOCKS - 1, BLOCK))
+
+    def test_read(self):
+        s = self.cd()
+        for cdb in (read10(3, 2), read12(3, 2)):
+            with self.subTest(opcode=cdb[0]):
+                res = s.command(cdb, read_len=2 * BLOCK)
+                self.assertGood(res)
+                self.assertEqual(res.data, blocks_of(3, 2))
+                self.assertNoResidual(res)
+
+    def test_read_toc(self):
+        s = self.cd()
+        res = s.command(read_toc(1024), read_len=1024)
+        self.assertGood(res)
+        # First and last track: a single track disk.
+        self.assertEqual(res.data[2:4], b"\x01\x01")
+        # Track 1 descriptor.
+        self.assertEqual(res.data[6], 1)
+        self.assertTrue(res.underflow)
+        self.assertEqual(res.residual, 1024 - len(res.data))
+
+    def test_get_configuration(self):
+        s = self.cd()
+        res = s.command(get_configuration(512), read_len=512)
+        self.assertGood(res)
+        length = struct.unpack_from(">I", res.data)[0]
+        self.assertLessEqual(length + 4, len(res.data))
+        profile = struct.unpack_from(">H", res.data, 6)[0]
+        self.assertEqual(profile, 0x0010)          # DVD-ROM
+
+        res = s.command(get_configuration(8), read_len=8)
+        self.assertGood(res)
+        self.assertEqual(len(res.data), 8)
+        self.assertEqual(struct.unpack_from(">I", res.data)[0], length)
+
+    def test_mode_sense(self):
+        s = self.cd()
+        res = s.command(mode_sense10(0x3f, 4096), read_len=4096)
+        self.assertGood(res)
+        self.assertEqual(struct.unpack_from(">H", res.data)[0] + 2,
+                         len(res.data))
+
+
+if __name__ == "__main__":
+    unittest.main()

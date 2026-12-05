@@ -1,0 +1,335 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# End-to-end tests for a disk (SBC) LU over iSCSI.
+
+import struct
+import unittest
+
+import iscsi
+from harness import TgtTestCase, Session, HOST, make_image, lba_pattern
+from scsi import *
+
+DISK = "iqn.2026-12.org.tgt.test:disk"
+DISK_UNSOL = "iqn.2026-12.org.tgt.test:disk-unsol"
+DISK_NOIMM = "iqn.2026-12.org.tgt.test:disk-noimm"
+
+BLOCK = 512
+BLOCKS = 8192                   # 4 MiB
+# Blocks below WRITE_AREA are only read, so they keep the LBA pattern.
+WRITE_AREA = 4096
+
+
+def block_of(lba):
+    return lba_pattern((lba + 1) * BLOCK)[lba * BLOCK:]
+
+
+def blocks_of(lba, count):
+    return lba_pattern((lba + count) * BLOCK)[lba * BLOCK:]
+
+
+def payload(count, seed):
+    """Data for a write that differs from the LBA pattern."""
+    unit = b"%02d-tgt-e2e-write-" % seed
+    return (unit * (count * BLOCK // len(unit) + 1))[:count * BLOCK]
+
+
+class DiskTest(TgtTestCase):
+
+    @classmethod
+    def setup_targets(cls, tgtd):
+        for tid, name in ((1, DISK), (2, DISK_UNSOL), (3, DISK_NOIMM)):
+            img = tgtd.path(f"disk{tid}.img")
+            make_image(img, BLOCKS * BLOCK, lba_pattern)
+            tgtd.new_target(tid, name)
+            tgtd.new_lun(tid, 1, img)
+        tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 2,
+                    "--name", "InitialR2T", "--value", "No")
+        tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 3,
+                    "--name", "ImmediateData", "--value", "No")
+
+    def disk(self, target=DISK, **kw):
+        """A logged in session, with the power on Unit Attention cleared."""
+        s = self.session(target, **kw)
+        res = s.command(tur())
+        self.assertCheck(res, UNIT_ATTENTION, ASC_POWER_ON_RESET)
+        return s
+
+    # Session level
+
+    def test_login_logout(self):
+        s = self.session(DISK)
+        self.assertEqual(s.logout(), 0)
+
+    def test_nop(self):
+        s = self.disk()
+        self.assertEqual(s.nop(), b"")
+        self.assertEqual(s.nop(b"0123456789abcdef"), b"0123456789abcdef")
+
+    def test_discovery(self):
+        s = Session(HOST, self.tgtd.port)
+        self.addCleanup(s.close)
+        s.login(discovery=True)
+        keys = s.text([("SendTargets", "All")]).split(b"\0")
+        names = [k[len(b"TargetName="):] for k in keys
+                 if k.startswith(b"TargetName=")]
+        self.assertEqual(sorted(names), sorted(
+            n.encode() for n in (DISK, DISK_UNSOL, DISK_NOIMM)))
+        addr = f"TargetAddress={HOST}:{self.tgtd.port},1".encode()
+        self.assertIn(addr, keys)
+        self.assertEqual(s.logout(), 0)
+
+    def test_negotiated_parameters(self):
+        self.assertEqual(self.session(DISK).initial_r2t, True)
+        self.assertEqual(self.session(DISK_UNSOL).initial_r2t, False)
+        self.assertEqual(self.session(DISK_NOIMM).immediate_data, False)
+
+    def test_unit_attention_after_login(self):
+        s = self.session(DISK)
+        self.assertCheck(s.command(tur()), UNIT_ATTENTION,
+                         ASC_POWER_ON_RESET)
+        self.assertGood(s.command(tur()))
+
+    def test_lun_reset(self):
+        s = self.disk()
+        self.assertEqual(s.tmf(iscsi.TMF_LUN_RESET, lun=1), 0)
+        self.assertCheck(s.command(tur()), UNIT_ATTENTION,
+                         ASC_POWER_ON_RESET)
+        self.assertGood(s.command(tur()))
+
+    def test_unsupported_lun(self):
+        s = self.disk()
+        res = s.command(tur(), lun=5)
+        self.assertCheck(res, ILLEGAL_REQUEST, 0x25)
+        res = s.command(inquiry(96), lun=5, read_len=96)
+        self.assertGood(res)
+        # Peripheral qualifier 3: no LU at this LUN.
+        self.assertEqual(res.data[0], 0x7f)
+
+    # SPC commands
+
+    def test_inquiry(self):
+        s = self.disk()
+        res = s.command(inquiry(96), read_len=96)
+        self.assertGood(res)
+        data = res.data
+        self.assertEqual(data[0] & 0x1f, TYPE_DISK)
+        self.assertEqual(data[4] + 5, len(data))
+        self.assertEqual(data[8:16], b"IET     ")
+        self.assertEqual(data[16:32], b"VIRTUAL-DISK    ")
+        self.assertTrue(res.underflow)
+        self.assertEqual(res.residual, 96 - len(data))
+
+    def test_inquiry_short_allocation_length(self):
+        s = self.disk()
+        res = s.command(inquiry(8), read_len=8)
+        self.assertGood(res)
+        self.assertEqual(len(res.data), 8)
+        self.assertNoResidual(res)
+        # EDTL larger than the allocation length.
+        res = s.command(inquiry(8), read_len=96)
+        self.assertGood(res)
+        self.assertEqual(len(res.data), 8)
+        self.assertTrue(res.underflow)
+        self.assertEqual(res.residual, 88)
+
+    def test_inquiry_vpd(self):
+        s = self.disk()
+        res = s.command(inquiry(255, evpd=True, page=0x00), read_len=255)
+        self.assertGood(res)
+        pages = res.data[4:4 + res.data[3]]
+        self.assertIn(0x80, pages)
+        self.assertIn(0x83, pages)
+        for page in pages:
+            res = s.command(inquiry(255, evpd=True, page=page), read_len=255)
+            self.assertGood(res)
+            self.assertEqual(res.data[1], page)
+            plen = struct.unpack_from(">H", res.data, 2)[0]
+            self.assertEqual(plen + 4, len(res.data))
+            self.assertEqual(res.residual, 255 - len(res.data))
+
+    def test_report_luns(self):
+        s = self.disk()
+        res = s.command(report_luns(4096), lun=0, read_len=4096)
+        self.assertGood(res)
+        llen = struct.unpack_from(">I", res.data)[0]
+        self.assertEqual(llen + 8, len(res.data))
+        luns = [res.data[i:i + 8] for i in range(8, len(res.data), 8)]
+        self.assertEqual(luns, [iscsi.encode_lun(0), iscsi.encode_lun(1)])
+        self.assertEqual(res.residual, 4096 - len(res.data))
+
+    def test_request_sense(self):
+        s = self.disk()
+        res = s.command(request_sense(252), read_len=252)
+        self.assertGood(res)
+        self.assertEqual(len(res.data), 18)
+        self.assertEqual(res.data[0], 0x70)
+        self.assertEqual(res.data[2] & 0x0f, NO_SENSE)
+        self.assertEqual(res.residual, 252 - 18)
+
+    def test_mode_sense(self):
+        s = self.disk()
+        res = s.command(mode_sense6(0x3f, 255), read_len=255)
+        self.assertGood(res)
+        self.assertEqual(res.data[0] + 1, len(res.data))
+        self.assertEqual(res.data[3], 8)          # one block descriptor
+        self.assertEqual(res.residual, 255 - len(res.data))
+
+        res = s.command(mode_sense10(0x3f, 4096), read_len=4096)
+        self.assertGood(res)
+        self.assertEqual(struct.unpack_from(">H", res.data)[0] + 2,
+                         len(res.data))
+        self.assertEqual(res.residual, 4096 - len(res.data))
+
+        res = s.command(mode_sense6(0x3f, 4), read_len=4)
+        self.assertGood(res)
+        self.assertEqual(len(res.data), 4)
+        self.assertNoResidual(res)
+
+    def test_reservation(self):
+        a = self.disk()
+        b = self.disk()
+        self.assertGood(a.command(reserve6()))
+        self.assertEqual(b.command(tur()).status,
+                         iscsi.STATUS_RESERVATION_CONFLICT)
+        res = b.command(write10(WRITE_AREA, 1), data=payload(1, 1))
+        self.assertEqual(res.status, iscsi.STATUS_RESERVATION_CONFLICT)
+        self.assertGood(a.command(release6()))
+        self.assertGood(b.command(write10(WRITE_AREA, 1), data=payload(1, 1)))
+
+    # SBC commands
+
+    def test_read_capacity(self):
+        s = self.disk()
+        res = s.command(read_capacity10(), read_len=8)
+        self.assertGood(res)
+        self.assertEqual(struct.unpack(">II", res.data), (BLOCKS - 1, BLOCK))
+        self.assertNoResidual(res)
+
+        res = s.command(read_capacity16(32), read_len=32)
+        self.assertGood(res)
+        lba, blen = struct.unpack_from(">QI", res.data)
+        self.assertEqual((lba, blen), (BLOCKS - 1, BLOCK))
+        self.assertEqual(len(res.data), 32)
+
+    def test_read(self):
+        s = self.disk()
+        for cdb in (read6(7, 3), read10(7, 3), read12(7, 3), read16(7, 3)):
+            with self.subTest(opcode=cdb[0]):
+                res = s.command(cdb, read_len=3 * BLOCK)
+                self.assertGood(res)
+                self.assertEqual(res.data, blocks_of(7, 3))
+                self.assertNoResidual(res)
+
+    def test_read6_zero_means_256_blocks(self):
+        s = self.disk()
+        res = s.command(read6(0, 0), read_len=256 * BLOCK)
+        self.assertGood(res)
+        self.assertEqual(res.data, blocks_of(0, 256))
+
+    def test_read_last_block(self):
+        s = self.disk()
+        res = s.command(read16(BLOCKS - 1, 1), read_len=BLOCK)
+        self.assertGood(res)
+        self.assertEqual(len(res.data), BLOCK)
+
+    def test_read_underflow(self):
+        # EDTL larger than the CDB transfer length.
+        s = self.disk()
+        res = s.command(read10(10, 2), read_len=8 * BLOCK)
+        self.assertGood(res)
+        self.assertEqual(res.data, blocks_of(10, 2))
+        self.assertTrue(res.underflow)
+        self.assertEqual(res.residual, 6 * BLOCK)
+
+    def test_read_overflow(self):
+        # EDTL smaller than the CDB transfer length.
+        s = self.disk()
+        res = s.command(read10(10, 2), read_len=BLOCK)
+        self.assertGood(res)
+        self.assertEqual(res.data, block_of(10))
+        self.assertTrue(res.overflow)
+        self.assertEqual(res.residual, BLOCK)
+
+    def test_read_out_of_range(self):
+        s = self.disk()
+        res = s.command(read10(BLOCKS, 1), read_len=BLOCK)
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE)
+        self.assertEqual(res.data, b"")
+        res = s.command(read10(BLOCKS - 1, 2), read_len=2 * BLOCK)
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE)
+        self.assertEqual(res.data, b"")
+
+    def test_read_many_data_in_pdus(self):
+        s = self.disk(params=[("MaxRecvDataSegmentLength", "8192")])
+        res = s.command(read10(0, 64), read_len=64 * BLOCK)
+        self.assertGood(res)
+        self.assertEqual(res.data, blocks_of(0, 64))
+        self.assertEqual(res.datain_pdus, 64 * BLOCK // 8192)
+
+    def test_write_and_read_back(self):
+        s = self.disk()
+        lba = WRITE_AREA
+        for seed, (w, r) in enumerate(((write6, read6), (write10, read10),
+                                       (write12, read12),
+                                       (write16, read16))):
+            with self.subTest(opcode=w(0, 1)[0]):
+                data = payload(4, seed)
+                self.assertGood(s.command(w(lba, 4), data=data))
+                res = s.command(r(lba, 4), read_len=len(data))
+                self.assertGood(res)
+                self.assertEqual(res.data, data)
+                lba += 4
+
+    def _large_write(self, target, lba, seed):
+        s = self.disk(target)
+        data = payload(512, seed)               # 256 KiB
+        res = s.command(write10(lba, 512), data=data)
+        self.assertGood(res)
+        self.assertNoResidual(res)
+        res = s.command(read10(lba, 512), read_len=len(data))
+        self.assertGood(res)
+        self.assertEqual(res.data, data)
+        return res, s
+
+    def test_large_write_r2t(self):
+        # InitialR2T=Yes, ImmediateData=Yes
+        s = self.disk()
+        data = payload(512, 10)
+        res = s.command(write10(WRITE_AREA + 100, 512), data=data)
+        self.assertGood(res)
+        self.assertGreater(res.r2ts, 0)
+        res = s.command(read10(WRITE_AREA + 100, 512), read_len=len(data))
+        self.assertEqual(res.data, data)
+
+    def test_large_write_unsolicited(self):
+        # InitialR2T=No: unsolicited Data-Out, then R2T for the rest.
+        self._large_write(DISK_UNSOL, WRITE_AREA + 1000, 11)
+
+    def test_large_write_no_immediate_data(self):
+        self._large_write(DISK_NOIMM, WRITE_AREA + 2000, 12)
+
+    def test_write_out_of_range(self):
+        s = self.disk()
+        res = s.command(write10(BLOCKS, 1), data=payload(1, 13))
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE)
+
+    def test_synchronize_cache(self):
+        s = self.disk()
+        self.assertGood(s.command(synchronize_cache10()))
+
+    def test_verify(self):
+        s = self.disk()
+        self.assertGood(s.command(verify10(0, 8)))
+
+    def test_many_commands(self):
+        # Exercise the reuse of the receive buffers and tasks.
+        s = self.disk()
+        for i in range(200):
+            lba = (i * 37) % WRITE_AREA
+            res = s.command(read10(lba, 1), read_len=BLOCK)
+            self.assertGood(res)
+            self.assertEqual(res.data, block_of(lba))
+
+
+if __name__ == "__main__":
+    unittest.main()

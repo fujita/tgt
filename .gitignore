@@ -36,3 +36,4 @@ cscope.*
 
 # tests
 test/unit/unittest
+__pycache__/
