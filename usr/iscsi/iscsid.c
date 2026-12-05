@@ -1535,7 +1535,15 @@ static int iscsi_task_execute(struct iscsi_task *task)
 		} else
 			scsi_set_data_dir(&task->scmd, DATA_NONE);
 
+		/*
+		 * On an error the command is not queued and no response
+		 * is sent. Return the error so that the connection is
+		 * closed, instead of leaving the command without a
+		 * response.
+		 */
 		err = iscsi_scsi_cmd_execute(task);
+		if (err)
+			return err;
 		break;
 	case ISCSI_OP_SCSI_TMFUNC:
 		err = iscsi_tm_execute(task);
@@ -1625,6 +1633,7 @@ static int iscsi_task_queue(struct iscsi_task *task)
 	struct iscsi_hdr *req = (struct iscsi_hdr *) &task->req;
 	uint32_t cmd_sn;
 	struct iscsi_task *ent;
+	int err;
 
 	dprintf("%x %x %x\n", be32_to_cpu(req->statsn), session->exp_cmd_sn,
 		req->opcode);
@@ -1637,8 +1646,9 @@ static int iscsi_task_queue(struct iscsi_task *task)
 	retry:
 		session->exp_cmd_sn = ++cmd_sn;
 
-		/* Should we close the connection... */
-		iscsi_task_execute(task);
+		err = iscsi_task_execute(task);
+		if (err)
+			return err;
 
 		if (list_empty(&session->pending_cmd_list))
 			return 0;
