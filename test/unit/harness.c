@@ -113,6 +113,7 @@ struct unit_cmd *unit_cmd_run(int tid, uint64_t lun, const uint8_t *cdb,
 
 	if (in_len) {
 		cmd->in = malloc(in_len);
+		memset(cmd->in, UNIT_STALE_BYTE, in_len);
 		cmd->in_len = in_len;
 		scsi_set_in_buffer(scmd, cmd->in);
 		scsi_set_in_length(scmd, in_len);

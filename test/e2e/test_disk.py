@@ -105,6 +105,19 @@ class DiskTest(TgtTestCase):
         # Peripheral qualifier 3: no LU at this LUN.
         self.assertEqual(res.data[0], 0x7f)
 
+    def test_no_stale_data_in_reply(self):
+        # A command that returns no data, sent with a read buffer, must
+        # not return data that an earlier command left in the buffer,
+        # here data read from another target.
+        reader = self.disk()
+        other = self.disk(DISK_UNSOL)
+        for _ in range(8):
+            res = reader.command(read10(0, 128), read_len=128 * BLOCK)
+            self.assertGood(res)
+            res = other.command(tur(), read_len=128 * BLOCK)
+            self.assertGood(res)
+            self.assertEqual(res.data, bytes(len(res.data)))
+
     # SPC commands
 
     def test_inquiry(self):

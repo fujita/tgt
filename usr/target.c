@@ -1158,6 +1158,19 @@ int target_cmd_perform(int tid, struct scsi_cmd *cmd)
 	struct tgt_cmd_queue *q = &cmd->dev->cmd_queue;
 	int result, enabled = 0;
 
+	/*
+	 * The transport does not clear the read buffer, and many
+	 * handlers send the whole buffer while they fill only a part of
+	 * it, or none of it. Clear the buffer so that data from an
+	 * earlier command, which can belong to another initiator or
+	 * target, is never sent.
+	 *
+	 * This is a temporary workaround. Remove it when each handler
+	 * sets the length of the data it returns.
+	 */
+	if (scsi_get_in_length(cmd))
+		memset(scsi_get_in_buffer(cmd), 0, scsi_get_in_length(cmd));
+
 	cmd_hlist_insert(cmd->it_nexus, cmd);
 
 	enabled = cmd_enabled(q, cmd);

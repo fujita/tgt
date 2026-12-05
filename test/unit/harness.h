@@ -16,6 +16,13 @@
 
 #define UNIT_ITN_ID	1
 
+/*
+ * unit_cmd_run() fills the read buffer with this byte before it queues
+ * the command, as a stand-in for data left in the buffer by an earlier
+ * user. A reply must never return it.
+ */
+#define UNIT_STALE_BYTE	0xa5
+
 struct unit_cmd {
 	struct scsi_cmd scmd;
 	uint8_t cdb[16];
@@ -46,8 +53,8 @@ int unit_lu_create(int tid, uint64_t lun, int dev_type, const char *params);
  * Run one command and wait for it to complete.
  *
  * in_len is the size of the read buffer (the Expected Data Transfer
- * Length). out is the data of a write. The caller frees the result
- * with unit_cmd_free().
+ * Length); the buffer starts filled with UNIT_STALE_BYTE. out is the
+ * data of a write. The caller frees the result with unit_cmd_free().
  */
 struct unit_cmd *unit_cmd_run(int tid, uint64_t lun, const uint8_t *cdb,
 			      int cdb_len, uint32_t in_len,

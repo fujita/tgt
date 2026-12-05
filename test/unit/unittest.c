@@ -42,6 +42,20 @@ static int32_t resid(struct unit_cmd *cmd)
 	return scsi_get_in_resid(&cmd->scmd);
 }
 
+/*
+ * Return 1 if the bytes [from, transfer length) of the reply are zero,
+ * that is, the reply does not send data left in the buffer from before.
+ */
+static int zero_from(struct unit_cmd *cmd, uint32_t from)
+{
+	uint32_t i;
+
+	for (i = from; i < transfer_len(cmd); i++)
+		if (cmd->in[i])
+			return 0;
+	return 1;
+}
+
 static struct unit_cmd *run_read(int tid, const uint8_t *cdb, int len,
 				 uint32_t in_len)
 {
@@ -106,6 +120,18 @@ static void test_unit_attention(void)
 	unit_cmd_free(cmd);
 
 	unit_target_destroy(9);
+}
+
+static void test_tur_with_read_buffer(void)
+{
+	uint8_t tur[6] = {0};
+	struct unit_cmd *cmd;
+
+	/* No data to return, but the initiator sent a read buffer. */
+	cmd = run_read(DISK_TID, tur, 6, 4096);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK(zero_from(cmd, 0));
+	unit_cmd_free(cmd);
 }
 
 static void test_inquiry(void)
@@ -277,6 +303,28 @@ static void test_read_out_of_range(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_read_unit_attention(void)
+{
+	uint8_t cdb[10];
+	struct unit_cmd *cmd;
+	char params[256];
+
+	/* The READ fails before it reads anything into the buffer. */
+	snprintf(params, sizeof(params), "path=%s,bstype=rdwr", disk_image);
+	REQUIRE(!unit_target_create(10));
+	REQUIRE(!unit_lu_create(10, LUN, TYPE_DISK, params));
+	REQUIRE(!unit_nexus_create(10));
+
+	cdb_rw10(cdb, READ_10, 0, 8);
+	cmd = unit_cmd_run(10, LUN, cdb, 10, 8 * 512, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_CHECK_CONDITION);
+	CHECK_EQ(unit_sense_key(cmd), UNIT_ATTENTION);
+	CHECK(zero_from(cmd, 0));
+	unit_cmd_free(cmd);
+
+	unit_target_destroy(10);
+}
+
 static void test_write_read_back(void)
 {
 	uint8_t cdb[10], data[8 * 512];
@@ -340,6 +388,12 @@ static void test_tape_read_block_limits(void)
 	CHECK_EQ(transfer_len(cmd), 6);
 	CHECK_EQ(resid(cmd), 0);
 	unit_cmd_free(cmd);
+
+	/* buffer larger than the 6 byte reply */
+	cmd = run_read(TAPE_TID, cdb, 6, 512);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK(zero_from(cmd, 6));
+	unit_cmd_free(cmd);
 }
 
 static void test_tape_write_read(void)
@@ -364,6 +418,28 @@ static void test_tape_write_read(void)
 	CHECK_EQ(transfer_len(cmd), sizeof(data));
 	CHECK_EQ(resid(cmd), 0);
 	CHECK(!memcmp(cmd->in, data, sizeof(data)));
+	unit_cmd_free(cmd);
+}
+
+static void test_tape_read_larger_buffer(void)
+{
+	uint8_t cdb[6], data[1000];
+	struct unit_cmd *cmd;
+
+	memset(data, 'A', sizeof(data));
+	tape_rewind();
+	tape_cdb_rw(cdb, WRITE_6, sizeof(data));
+	cmd = run_write(TAPE_TID, cdb, 6, data, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+
+	/* The CDB asks for the whole block; the buffer is larger. */
+	tape_rewind();
+	tape_cdb_rw(cdb, READ_6, sizeof(data));
+	cmd = run_read(TAPE_TID, cdb, 6, 4096);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK(!memcmp(cmd->in, data, sizeof(data)));
+	CHECK(zero_from(cmd, sizeof(data)));
 	unit_cmd_free(cmd);
 }
 
@@ -455,6 +531,13 @@ static void test_mmc_get_configuration(void)
 	/* current profile: DVD-ROM */
 	CHECK_EQ(cmd->in[6] << 8 | cmd->in[7], 0x0010);
 	unit_cmd_free(cmd);
+
+	/* buffer larger than the reply that the handler builds */
+	put_be16(cdb + 7, 8192);
+	cmd = run_read(MMC_TID, cdb, 10, 8192);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK(zero_from(cmd, get_be32(cmd->in) + 4));
+	unit_cmd_free(cmd);
 }
 
 static void setup(void)
@@ -514,6 +597,7 @@ int main(int argc, char **argv)
 	setup();
 
 	UNIT_RUN(test_unit_attention);
+	UNIT_RUN(test_tur_with_read_buffer);
 	UNIT_RUN(test_inquiry);
 	UNIT_RUN(test_inquiry_short_allocation_length);
 	UNIT_RUN(test_inquiry_vpd);
@@ -526,11 +610,13 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_read_underflow);
 	UNIT_RUN(test_read_overflow);
 	UNIT_RUN(test_read_out_of_range);
+	UNIT_RUN(test_read_unit_attention);
 	UNIT_RUN(test_write_read_back);
 	UNIT_RUN(test_synchronize_cache);
 
 	UNIT_RUN(test_tape_read_block_limits);
 	UNIT_RUN(test_tape_write_read);
+	UNIT_RUN(test_tape_read_larger_buffer);
 	UNIT_RUN(test_tape_read_longer_than_block);
 	UNIT_RUN(test_tape_read_position);
 
