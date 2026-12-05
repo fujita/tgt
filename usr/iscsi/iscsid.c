@@ -1795,12 +1795,73 @@ static int iscsi_task_rx_done(struct iscsi_connection *conn)
 	return err;
 }
 
+/*
+ * Check the AHS and data segment lengths in the BHS of a PDU received
+ * in full feature phase. This is done before a task is allocated, so
+ * a PDU that breaks these rules is rejected before anything is done
+ * for it.
+ */
+static int iscsi_check_pdu_lengths(struct iscsi_connection *conn)
+{
+	struct iscsi_hdr *hdr = &conn->req.bhs;
+	uint8_t op = hdr->opcode & ISCSI_OPCODE_MASK;
+	unsigned int ahslen = hdr->hlength * 4;
+	unsigned int dlength = ntoh24(hdr->dlength);
+	unsigned int max_dlength =
+		conn->session_param[ISCSI_PARAM_MAX_RECV_DLENGTH].val;
+
+	/*
+	 * RFC 7143 11.2.1.5: "The TotalAHSLength is only used in PDUs
+	 * that have an AHS and MUST be 0 in all other PDUs."
+	 *
+	 * The RFC does not list the PDUs that can have an AHS. Only
+	 * the SCSI Command PDU has an AHS in its figure (11.3), and
+	 * both AHS types (11.2.2.3 and 11.2.2.4) are for a SCSI
+	 * command. We read the rule as: only a SCSI Command PDU can
+	 * have an AHS.
+	 */
+	if (ahslen && op != ISCSI_OP_SCSI_CMD) {
+		eprintf("opcode %x with an AHS of %u bytes\n", op, ahslen);
+		return -EINVAL;
+	}
+
+	/*
+	 * RFC 7143 11.5.2 (Task Management Function Request) and
+	 * 11.14.2 (Logout Request): "For this PDU, TotalAHSLength and
+	 * DataSegmentLength MUST be 0."
+	 */
+	if ((op == ISCSI_OP_SCSI_TMFUNC || op == ISCSI_OP_LOGOUT) &&
+	    dlength) {
+		eprintf("opcode %x with a data segment of %u bytes\n",
+			op, dlength);
+		return -EINVAL;
+	}
+
+	/*
+	 * RFC 7143 13.12: "The transmitter (initiator or target) is
+	 * required to send PDUs with a data segment that does not
+	 * exceed MaxRecvDataSegmentLength of the receiver."
+	 */
+	if (dlength > max_dlength) {
+		eprintf("opcode %x with a data segment of %u bytes,"
+			" MaxRecvDataSegmentLength is %u\n",
+			op, dlength, max_dlength);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
 static int iscsi_task_rx_start(struct iscsi_connection *conn)
 {
 	struct iscsi_hdr *hdr = &conn->req.bhs;
 	struct iscsi_task *task;
 	uint8_t op;
 	int err = 0;
+
+	err = iscsi_check_pdu_lengths(conn);
+	if (err)
+		return err;
 
 	op = hdr->opcode & ISCSI_OPCODE_MASK;
 	switch (op) {
