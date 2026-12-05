@@ -267,6 +267,62 @@ class IscsiTest(TgtTestCase):
         self.assertCheck(res, ILLEGAL_REQUEST, ASC_INVALID_OP_CODE)
         self.assertEqual(len(res.data) + res.bidi_residual, 96)
 
+    def test_extended_cdb_padding_and_bidi(self):
+        # An 18-byte CDB gives an Extended CDB AHS of 6 bytes. It is
+        # padded to 8, so the next AHS starts at byte 8. RFC 7143
+        # 11.2.2.2: "The AHS is padded to the smallest integer number
+        # of 4-byte words (i.e., from 0 up to 3 padding bytes)."
+        s = self.disk()
+        cdb = bytes([0x7f]) + bytes(17)
+        itt = self.send_cmd(s, cdb, FLAG_R | FLAG_W, 512,
+                            ahs=ext_cdb_ahs(cdb) + bidi_ahs(96),
+                            data=bytes(512))
+        res = s._wait(itt, 1, b"")
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_INVALID_OP_CODE)
+        self.assertEqual(len(res.data) + res.bidi_residual, 96)
+
+    # For an opcode in group 6 or 7 (0xc0 to 0xff), tgtd takes the
+    # last byte of the CDB as the CONTROL byte, and fails the command
+    # with INVALID FIELD IN CDB if NACA (bit 2) is set. Without it,
+    # the command fails with INVALID OP CODE. This shows that the CDB
+    # has the right length and ends with the last byte of the
+    # Extended CDB AHS.
+
+    def control_cdb(self, length, control):
+        return bytes([0xc0]) + bytes(length - 2) + bytes([control])
+
+    def test_extended_cdb_control(self):
+        s = self.disk()
+        for control, asc in ((0, ASC_INVALID_OP_CODE),
+                             (0x04, ASC_INVALID_FIELD_IN_CDB)):
+            cdb = self.control_cdb(32, control)
+            itt = self.send_cmd(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb))
+            res = s._wait(itt, 1, b"")
+            self.assertCheck(res, ILLEGAL_REQUEST, asc)
+
+    def test_extended_cdb_padding_control(self):
+        # An 18-byte CDB: the Extended CDB AHS has 1 byte of padding.
+        s = self.disk()
+        for control, asc in ((0, ASC_INVALID_OP_CODE),
+                             (0x04, ASC_INVALID_FIELD_IN_CDB)):
+            cdb = self.control_cdb(18, control)
+            itt = self.send_cmd(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb))
+            res = s._wait(itt, 1, b"")
+            self.assertCheck(res, ILLEGAL_REQUEST, asc)
+
+    def test_bidi_and_extended_cdb(self):
+        # The Bidirectional Read Expected Data Transfer Length AHS comes
+        # first. The CDB is built over it, but tgtd still uses its read
+        # length.
+        s = self.disk()
+        cdb = self.control_cdb(32, 0x04)
+        itt = self.send_cmd(s, cdb, FLAG_R | FLAG_W, 512,
+                            ahs=bidi_ahs(96) + ext_cdb_ahs(cdb),
+                            data=bytes(512))
+        res = s._wait(itt, 1, b"")
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB)
+        self.assertEqual(len(res.data) + res.bidi_residual, 96)
+
     def test_extended_cdb_longer_than_ahs(self):
         # The AHSLength says 100 bytes, but the AHS has 20.
         s = self.disk()
@@ -286,6 +342,71 @@ class IscsiTest(TgtTestCase):
         s = self.disk()
         cdb = self.VARLEN_CDB
         self.send_cmd(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb[:16], length=0))
+        self.assertClosed(s)
+
+    def test_extended_cdb_max_length(self):
+        # A 260-byte CDB is the longest that tgtd takes.
+        s = self.disk()
+        cdb = bytes([0x7f]) + bytes(259)
+        itt = self.send_cmd(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb))
+        res = s._wait(itt, 1, b"")
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_INVALID_OP_CODE)
+
+    def test_extended_cdb_ahslength_1(self):
+        # RFC 7143 11.2.2.3: "This type of AHS MUST NOT be used if the
+        # CDBLength is less than 17." AHSLength 1 is a CDBLength of 16.
+        s = self.disk()
+        cdb = self.VARLEN_CDB
+        self.send_cmd(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb[:16], length=1))
+        self.assertClosed(s)
+
+    def test_ahstype_reserved_bits(self):
+        # RFC 7143 11.2.2.1: bits 0-1 of AHSType are reserved. tgtd
+        # ignores them.
+        s = self.disk()
+        cdb = self.VARLEN_CDB
+        ahs = bytearray(ext_cdb_ahs(cdb))
+        ahs[2] |= 0xc0
+        itt = self.send_cmd(s, cdb, 0, 0, ahs=bytes(ahs))
+        res = s._wait(itt, 1, b"")
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_INVALID_OP_CODE)
+
+    def test_ahstype_reserved(self):
+        # RFC 7143 11.2.2.1: AHS code 3 is reserved, and 11.1:
+        # "Receipt of reserved code values in defined fields MUST be
+        # reported as a protocol error."
+        s = self.disk()
+        self.send_cmd(s, tur(), 0, 0, ahs=struct.pack(">HBB", 1, 0x03, 0))
+        self.assertClosed(s)
+
+    def test_extended_cdb_twice(self):
+        s = self.disk()
+        cdb = self.VARLEN_CDB
+        self.send_cmd(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb) * 2)
+        self.assertClosed(s)
+
+    def test_bidi_twice(self):
+        s = self.disk()
+        self.send_cmd(s, inquiry(96), FLAG_R | FLAG_W, 512,
+                      ahs=bidi_ahs(96) * 2, data=bytes(512))
+        self.assertClosed(s)
+
+    def test_bidi_ahslength_4(self):
+        # RFC 7143 11.2.2.4 shows "AHSLength (0x0005)".
+        s = self.disk()
+        self.send_cmd(s, inquiry(96), FLAG_R | FLAG_W, 512,
+                      ahs=struct.pack(">HBBI", 4, 0x02, 0, 96),
+                      data=bytes(512))
+        self.assertClosed(s)
+
+    def test_bidi_longer_than_ahs(self):
+        # Only the first 4 of the 8 bytes of the Bidirectional Read
+        # Expected Data Transfer Length AHS are in the AHS.
+        s = self.disk()
+        cdb = self.VARLEN_CDB
+        self.send_cmd(s, cdb, FLAG_R | FLAG_W, 512,
+                      ahs=ext_cdb_ahs(cdb) + bidi_ahs(96)[:4],
+                      data=bytes(512))
         self.assertClosed(s)
 
     # PDUs that tgtd rejects. RFC 7143 7.7 says that a target that

@@ -1327,46 +1327,14 @@ static int iscsi_target_cmd_queue(struct iscsi_task *task)
 	struct iscsi_connection *conn = task->conn;
 	struct iscsi_cmd *req = (struct iscsi_cmd *) &task->req;
 	uint32_t data_len;
-	uint8_t *ahs;
-	int ahslen;
 	int err;
 	enum data_direction dir = scsi_get_data_dir(scmd);
 
+	/*
+	 * scmd->scb and the bidirectional read buffer are set up by
+	 * iscsi_scsi_cmd_rx_done().
+	 */
 	scmd->cmd_itn_id = conn->session->tsih;
-	scmd->scb = req->cdb;
-	scmd->scb_len = sizeof(req->cdb);
-
-	ahs = task->ahs;
-	ahslen = req->hlength * 4;
-	if (ahslen >= 4) {
-		struct iscsi_ecdb_ahdr *ahs_extcdb = (void *) ahs;
-
-		if (ahs_extcdb->ahstype == ISCSI_AHSTYPE_CDB) {
-			int extcdb_len = ntohs(ahs_extcdb->ahslength) - 1;
-			unsigned char *p = (void *)task->extdata;
-
-			if (4 + extcdb_len > ahslen) {
-				eprintf("AHS len %d too short for extcdb %d\n",
-					ahslen, extcdb_len);
-				return -EINVAL;
-			}
-			if (extcdb_len < 0 || extcdb_len + sizeof(req->cdb) > 260) {
-				eprintf("invalid extcdb len %d\n", extcdb_len);
-
-				return -EINVAL;
-			}
-
-			memcpy(p, req->cdb, sizeof(req->cdb));
-			memmove(p + sizeof(req->cdb), ahs_extcdb->ecdb,
-				extcdb_len);
-
-			scmd->scb = p;
-			scmd->scb_len = sizeof(req->cdb) + extcdb_len;
-
-			ahs += 4 + extcdb_len;
-			ahslen -= 4 + extcdb_len;
-		}
-	}
 
 	data_len = ntohl(req->data_length);
 	/* figure out incoming (write) and outgoing (read) sizes */
@@ -1376,40 +1344,6 @@ static int iscsi_target_cmd_queue(struct iscsi_task *task)
 	} else if (dir == DATA_READ) {
 		scsi_set_in_length(scmd, data_len);
 		scsi_set_in_buffer(scmd, task->data);
-	}
-
-	if (dir == DATA_BIDIRECTIONAL && ahslen >= 8) {
-		struct iscsi_rlength_ahdr *ahs_bidi = (void *) ahs;
-		if (ahs_bidi->ahstype == ISCSI_AHSTYPE_RLENGTH) {
-			uint32_t in_length = ntohl(ahs_bidi->read_length);
-
-			dprintf("bidi read len %u\n", in_length);
-
-			if (in_length) {
-				uint32_t len;
-				void *buf;
-
-				/*
-				 * roundup() of a value near
-				 * UINT32_MAX wraps to a small value.
-				 */
-				if (in_length > INT_MAX -
-				    conn->tp->data_padding + 1) {
-					eprintf("too large bidi read"
-						" length %u\n", in_length);
-					return -EINVAL;
-				}
-
-				len = roundup(in_length,
-					      conn->tp->data_padding);
-				buf = conn->tp->alloc_data_buf(conn, len);
-				if (!buf)
-					return -ENOMEM;
-
-				scsi_set_in_buffer(scmd, buf);
-				scsi_set_in_length(scmd, in_length);
-			}
-		}
 	}
 
 	memcpy(scmd->lun, task->req.lun, sizeof(scmd->lun));
@@ -1740,10 +1674,8 @@ static int iscsi_scsi_cmd_rx_start(struct iscsi_connection *conn)
 	task->tag = req->itt;
 	task->len = max(imm_len, data_len);
 
-	if (ahs_len) {
-		task->ahs = (uint8_t *) task->extdata + sizeof(req->cdb);
-		conn->req.ahs = task->ahs;
-	}
+	if (ahs_len)
+		conn->req.ahs = (uint8_t *) task->extdata + sizeof(req->cdb);
 
 	/*
 	 * The buffer holds max(imm_len, data_len) bytes, so the
@@ -1807,6 +1739,144 @@ out:
 	return err;
 }
 
+/*
+ * Check the AHS of a SCSI Command and set up the SCSI command from it:
+ * scmd->scb with the rest of the CDB, and the read buffer of a
+ * bidirectional command. A format error closes the connection, as for
+ * other invalid PDUs.
+ */
+static int iscsi_scsi_cmd_rx_done(struct iscsi_task *task)
+{
+	struct iscsi_connection *conn = task->conn;
+	struct iscsi_cmd *req = (struct iscsi_cmd *) &task->req;
+	struct scsi_cmd *scmd = &task->scmd;
+	struct iscsi_ecdb_ahdr *ecdb = NULL;
+	uint8_t *ahs = conn->req.ahs;
+	int remaining = req->hlength * 4;
+	int found_bidi = 0;
+	uint32_t bidi_len = 0;
+
+	scmd->scb = req->cdb;
+	scmd->scb_len = sizeof(req->cdb);
+
+	/*
+	 * remaining is always a multiple of 4, so the AHSLength and
+	 * AHSType of the next AHS can be read.
+	 */
+	while (remaining) {
+		struct iscsi_ahs_hdr *hdr = (void *) ahs;
+		int ahslength = ntohs(hdr->ahslength);
+		int size;
+
+		/*
+		 * RFC 7143 11.2.2.2: AHSLength is "the effective length
+		 * in bytes of the AHS, excluding AHSType and AHSLength
+		 * and padding, if any. The AHS is padded to the smallest
+		 * integer number of 4-byte words (i.e., from 0 up to 3
+		 * padding bytes)."
+		 */
+		size = roundup(3 + ahslength, 4);
+		if (size > remaining) {
+			eprintf("AHS of %d bytes, only %d left\n",
+				size, remaining);
+			return -EINVAL;
+		}
+
+		/*
+		 * RFC 7143 11.2.2.1: bits 0-1 of AHSType are reserved,
+		 * and 11.1: "Any compliant receiver MUST ignore any bit
+		 * not defined and all reserved fields unless specified
+		 * otherwise."
+		 */
+		switch (hdr->ahstype & 0x3f) {
+		case ISCSI_AHSTYPE_CDB:
+			/*
+			 * RFC 7143 11.2.2.3: "This type of AHS MUST NOT
+			 * be used if the CDBLength is less than 17." The
+			 * AHSLength is CDBLength - 15. tgtd takes a CDB
+			 * of up to 260 bytes.
+			 */
+			if (ecdb || ahslength < 2 ||
+			    ahslength + 15 > sizeof(ecdb->ecdb) + 16) {
+				eprintf("invalid Extended CDB AHS, length %d\n",
+					ahslength);
+				return -EINVAL;
+			}
+			ecdb = (void *) ahs;
+			break;
+		case ISCSI_AHSTYPE_RLENGTH: {
+			struct iscsi_rlength_ahdr *rlen = (void *) ahs;
+			uint32_t len = ntohl(rlen->read_length);
+
+			/*
+			 * RFC 7143 11.2.2.4 shows "AHSLength (0x0005)".
+			 * roundup() of a length near UINT32_MAX wraps to
+			 * a small value, and the buffer size is an int.
+			 */
+			if (found_bidi || ahslength != 5 ||
+			    len > INT_MAX - conn->tp->data_padding + 1) {
+				eprintf("invalid Bidirectional Read Expected"
+					" Data Transfer Length AHS, length %d,"
+					" read length %u\n", ahslength, len);
+				return -EINVAL;
+			}
+			found_bidi = 1;
+			bidi_len = len;
+			break;
+		}
+		default:
+			/*
+			 * RFC 7143 11.1: "Receipt of reserved code values
+			 * in defined fields MUST be reported as a protocol
+			 * error."
+			 */
+			eprintf("reserved AHSType %x\n", hdr->ahstype);
+			return -EINVAL;
+		}
+
+		ahs += size;
+		remaining -= size;
+	}
+
+	if (ecdb) {
+		/*
+		 * The CDB is built in task->extdata. The AHS was received
+		 * into it right after the first 16 bytes, so this writes
+		 * over the AHS. Everything needed from the AHS is taken
+		 * above, and the AHS is not read after this.
+		 */
+		uint8_t *p = (void *) task->extdata;
+		int ecdb_len = ntohs(ecdb->ahslength) - 1;
+
+		memcpy(p, req->cdb, sizeof(req->cdb));
+		memmove(p + sizeof(req->cdb), ecdb->ecdb, ecdb_len);
+		scmd->scb = p;
+		scmd->scb_len = sizeof(req->cdb) + ecdb_len;
+	}
+
+	/*
+	 * The read length is used only when both R and W are set, as
+	 * for DATA_BIDIRECTIONAL in iscsi_scsi_cmd_execute(). The buffer
+	 * is freed with the task.
+	 */
+	if (bidi_len && (req->flags & ISCSI_FLAG_CMD_READ) &&
+	    (req->flags & ISCSI_FLAG_CMD_WRITE)) {
+		void *buf;
+
+		dprintf("bidi read len %u\n", bidi_len);
+
+		buf = conn->tp->alloc_data_buf(conn,
+				roundup(bidi_len, conn->tp->data_padding));
+		if (!buf)
+			return -ENOMEM;
+
+		scsi_set_in_buffer(scmd, buf);
+		scsi_set_in_length(scmd, bidi_len);
+	}
+
+	return 0;
+}
+
 static int iscsi_task_rx_done(struct iscsi_connection *conn)
 {
 	struct iscsi_hdr *hdr = &conn->req.bhs;
@@ -1817,6 +1887,10 @@ static int iscsi_task_rx_done(struct iscsi_connection *conn)
 	op = hdr->opcode & ISCSI_OPCODE_MASK;
 	switch (op) {
 	case ISCSI_OP_SCSI_CMD:
+		err = iscsi_scsi_cmd_rx_done(task);
+		if (!err)
+			err = iscsi_task_queue(task);
+		break;
 	case ISCSI_OP_NOOP_OUT:
 	case ISCSI_OP_SCSI_TMFUNC:
 	case ISCSI_OP_LOGOUT:
