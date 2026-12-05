@@ -5,7 +5,7 @@
 import struct
 import unittest
 
-import iscsi
+import initiator
 from harness import TgtTestCase, Session, HOST, make_image, lba_pattern
 from scsi import *
 
@@ -91,7 +91,7 @@ class DiskTest(TgtTestCase):
 
     def test_lun_reset(self):
         s = self.disk()
-        self.assertEqual(s.tmf(iscsi.TMF_LUN_RESET, lun=1), 0)
+        self.assertEqual(s.tmf(initiator.TMF_LUN_RESET, lun=1), 0)
         self.assertCheck(s.command(tur()), UNIT_ATTENTION,
                          ASC_POWER_ON_RESET)
         self.assertGood(s.command(tur()))
@@ -167,7 +167,8 @@ class DiskTest(TgtTestCase):
         llen = struct.unpack_from(">I", res.data)[0]
         self.assertEqual(llen + 8, len(res.data))
         luns = [res.data[i:i + 8] for i in range(8, len(res.data), 8)]
-        self.assertEqual(luns, [iscsi.encode_lun(0), iscsi.encode_lun(1)])
+        self.assertEqual(luns, [initiator.encode_lun(0),
+                                initiator.encode_lun(1)])
         self.assertEqual(res.residual, 4096 - len(res.data))
 
     def test_request_sense(self):
@@ -203,9 +204,9 @@ class DiskTest(TgtTestCase):
         b = self.disk()
         self.assertGood(a.command(reserve6()))
         self.assertEqual(b.command(tur()).status,
-                         iscsi.STATUS_RESERVATION_CONFLICT)
+                         initiator.STATUS_RESERVATION_CONFLICT)
         res = b.command(write10(WRITE_AREA, 1), data=payload(1, 1))
-        self.assertEqual(res.status, iscsi.STATUS_RESERVATION_CONFLICT)
+        self.assertEqual(res.status, initiator.STATUS_RESERVATION_CONFLICT)
         self.assertGood(a.command(release6()))
         self.assertGood(b.command(write10(WRITE_AREA, 1), data=payload(1, 1)))
 

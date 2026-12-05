@@ -62,6 +62,33 @@ def pad4(data):
     return data + b"\0" * (-len(data) % 4)
 
 
+def _crc32c_table():
+    table = []
+    for i in range(256):
+        crc = i
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0x82f63b78 if crc & 1 else 0)
+        table.append(crc)
+    return table
+
+
+_CRC32C_TABLE = _crc32c_table()
+
+
+def crc32c(data):
+    """CRC32C (RFC 7143 13.1), the value of a header or data digest."""
+    crc = 0xffffffff
+    for b in data:
+        crc = _CRC32C_TABLE[(crc ^ b) & 0xff] ^ (crc >> 8)
+    return crc ^ 0xffffffff
+
+
+def digest_bytes(value):
+    # The examples in RFC 7143 A.4 show the CRC of 32 bytes of zeroes,
+    # 0x8a9136aa, sent as aa 36 91 8a.
+    return struct.pack("<I", value)
+
+
 def encode_keys(keys):
     return b"".join(f"{k}={v}".encode() + b"\0" for k, v in keys)
 
@@ -83,10 +110,12 @@ def encode_lun(lun):
 
 
 class Pdu:
-    def __init__(self, bhs, ahs, data):
+    def __init__(self, bhs, ahs, data, pad=b""):
         self.bhs = bhs
         self.ahs = ahs
         self.data = data
+        # The padding bytes after the data segment, as received.
+        self.pad = pad
 
     @property
     def opcode(self):
@@ -180,6 +209,9 @@ class Session:
         self.max_burst = 262144
         self.immediate_data = True
         self.initial_r2t = True
+        # Digests are used after the login, if they were negotiated.
+        self.header_digest = False
+        self.data_digest = False
 
     def close(self):
         try:
@@ -209,14 +241,34 @@ class Session:
         assert len(bhs) == 48 and len(ahs) % 4 == 0
         bhs[4] = len(ahs) // 4
         bhs[5:8] = len(data).to_bytes(3, "big")
-        self.sock.sendall(bytes(bhs) + ahs + pad4(data))
+        hdr = bytes(bhs) + ahs
+        out = hdr
+        if self.header_digest:
+            out += digest_bytes(crc32c(hdr))
+        if data:
+            seg = pad4(data)
+            out += seg
+            if self.data_digest:
+                out += digest_bytes(crc32c(seg))
+        self.sock.sendall(out)
+
+    def _recv_digest(self, covered, what):
+        got = self._recvn(4)
+        want = digest_bytes(crc32c(covered))
+        if got != want:
+            raise ProtocolError(f"{what} digest {got.hex()}, "
+                                f"expected {want.hex()}")
 
     def recv_pdu(self):
         bhs = self._recvn(48)
         ahs = self._recvn(bhs[4] * 4)
+        if self.header_digest:
+            self._recv_digest(bhs + ahs, "header")
         dlen = int.from_bytes(bhs[5:8], "big")
-        data = self._recvn(dlen + (-dlen % 4))[:dlen]
-        pdu = Pdu(bhs, ahs, data)
+        seg = self._recvn(dlen + (-dlen % 4))
+        if dlen and self.data_digest:
+            self._recv_digest(seg, "data")
+        pdu = Pdu(bhs, ahs, seg[:dlen], seg[dlen:])
         if pdu.opcode == OP_REJECT:
             raise ProtocolError(f"reject, reason {bhs[2]:#x}")
         return pdu
@@ -286,6 +338,8 @@ class Session:
         self.tsih = struct.unpack_from(">H", rsp.bhs, 14)[0]
 
         self.target_mrdsl = int(theirs.get("MaxRecvDataSegmentLength", "8192"))
+        self.header_digest = theirs.get("HeaderDigest") == "CRC32C"
+        self.data_digest = theirs.get("DataDigest") == "CRC32C"
         if discovery:
             return theirs
         self.first_burst = int(theirs.get("FirstBurstLength",

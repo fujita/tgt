@@ -14,7 +14,7 @@ import tempfile
 import time
 import unittest
 
-from iscsi import Session
+from initiator import Session
 
 TOP = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
