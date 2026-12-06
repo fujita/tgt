@@ -261,6 +261,48 @@ class DiskTest(TgtTestCase):
         self.assertEqual(res.data, full)
         self.assertUnderflow(res, 14)
 
+    def test_pr_in_short_edtl(self):
+        s = self.disk()
+        key = 0x1122334455667788
+        params = pr_out_params(0, key)
+        self.assertGood(s.command(persistent_reserve_out(0, len(params)),
+                                  data=params))
+        try:
+            # READ KEYS: the 8-byte header and one key. The
+            # allocation length (4096) is larger than the EDTL.
+            full = s.command(persistent_reserve_in(0, 4096),
+                             read_len=4096).data
+            self.assertEqual(len(full), 16)
+            self.assertEqual(full[8:], key.to_bytes(8, "big"))
+            # The reply does not fit in the EDTL: overflow.
+            res = s.command(persistent_reserve_in(0, 4096), read_len=12)
+            self.assertGood(res)
+            self.assertEqual(res.data, full[:12])
+            self.assertOverflow(res, 4)
+            # The reply fits in the EDTL exactly.
+            res = s.command(persistent_reserve_in(0, 4096), read_len=16)
+            self.assertGood(res)
+            self.assertEqual(res.data, full)
+            self.assertNoResidual(res)
+            # The reply is shorter than the EDTL: underflow.
+            res = s.command(persistent_reserve_in(0, 4096), read_len=30)
+            self.assertGood(res)
+            self.assertEqual(res.data, full)
+            self.assertUnderflow(res, 14)
+            # READ RESERVATION and REPORT CAPABILITIES: 8-byte replies
+            for sa in (1, 2):
+                full = s.command(persistent_reserve_in(sa, 4096),
+                                 read_len=4096).data
+                self.assertEqual(len(full), 8)
+                res = s.command(persistent_reserve_in(sa, 4096), read_len=4)
+                self.assertGood(res)
+                self.assertEqual(res.data, full[:4])
+                self.assertOverflow(res, 4)
+        finally:
+            params = pr_out_params(key, 0)
+            self.assertGood(s.command(persistent_reserve_out(0, len(params)),
+                                      data=params))
+
     def test_request_sense(self):
         s = self.disk()
         res = s.command(request_sense(252), read_len=252)

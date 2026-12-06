@@ -431,6 +431,89 @@ static void test_report_opcodes_short_edtl(void)
 	unit_cmd_free(cmd);
 }
 
+static void pr_in_cdb(uint8_t *cdb, uint8_t sa, uint16_t alloc_len)
+{
+	memset(cdb, 0, 10);
+	cdb[0] = PERSISTENT_RESERVE_IN;
+	cdb[1] = sa;
+	put_be16(cdb + 7, alloc_len);
+}
+
+/* Register or, with key 0, unregister the I_T nexus of the test. */
+static void pr_register(uint64_t old_key, uint64_t new_key)
+{
+	uint8_t cdb[10] = {PERSISTENT_RESERVE_OUT, PR_OUT_REGISTER};
+	uint8_t data[24] = {0};
+	struct unit_cmd *cmd;
+	int i;
+
+	for (i = 0; i < 8; i++) {
+		data[i] = old_key >> (56 - i * 8);
+		data[8 + i] = new_key >> (56 - i * 8);
+	}
+	put_be32(cdb + 5, sizeof(data));
+	cmd = run_write(DISK_TID, cdb, 10, data, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+}
+
+static void test_pr_in_short_edtl(void)
+{
+	uint8_t cdb[10];
+	struct unit_cmd *cmd;
+
+	pr_register(0, 0x1122334455667788ULL);
+
+	/*
+	 * READ KEYS: the 8-byte header and one key. The allocation
+	 * length is larger than the EDTL. The reply does not fit in the
+	 * EDTL: overflow.
+	 */
+	pr_in_cdb(cdb, PR_IN_READ_KEYS, 4096);
+	cmd = run_read(DISK_TID, cdb, 10, 12);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 12);
+	CHECK_EQ(resid(cmd), -4);
+	/* The additional length is not truncated. */
+	CHECK_EQ(get_be32(cmd->in + 4), 8);
+	CHECK_EQ(get_be32(cmd->in + 8), 0x11223344);
+	unit_cmd_free(cmd);
+
+	/* The reply fits in the EDTL exactly. */
+	cmd = run_read(DISK_TID, cdb, 10, 16);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 16);
+	CHECK_EQ(resid(cmd), 0);
+	CHECK_EQ(get_be32(cmd->in + 12), 0x55667788);
+	unit_cmd_free(cmd);
+
+	/* The reply is shorter than the EDTL: underflow. */
+	cmd = run_read(DISK_TID, cdb, 10, 30);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 16);
+	CHECK_EQ(resid(cmd), 14);
+	unit_cmd_free(cmd);
+
+	/* READ RESERVATION: no reservation, an 8-byte reply */
+	pr_in_cdb(cdb, PR_IN_READ_RESERVATION, 4096);
+	cmd = run_read(DISK_TID, cdb, 10, 4);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 4);
+	CHECK_EQ(resid(cmd), -4);
+	unit_cmd_free(cmd);
+
+	/* REPORT CAPABILITIES: an 8-byte reply */
+	pr_in_cdb(cdb, PR_IN_REPORT_CAPABILITIES, 4096);
+	cmd = run_read(DISK_TID, cdb, 10, 4);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 4);
+	CHECK_EQ(resid(cmd), -4);
+	CHECK_EQ(cmd->in[1], 8);
+	unit_cmd_free(cmd);
+
+	pr_register(0x1122334455667788ULL, 0);
+}
+
 static void test_request_sense(void)
 {
 	uint8_t cdb[6] = {REQUEST_SENSE, 0, 0, 0, 252, 0};
@@ -1061,6 +1144,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_report_luns_short_edtl);
 	UNIT_RUN(test_report_opcodes);
 	UNIT_RUN(test_report_opcodes_short_edtl);
+	UNIT_RUN(test_pr_in_short_edtl);
 	UNIT_RUN(test_request_sense);
 	UNIT_RUN(test_request_sense_short_edtl);
 	UNIT_RUN(test_mode_sense);

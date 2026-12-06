@@ -1015,10 +1015,9 @@ static int is_pr_holder(struct scsi_lu *lu, struct registration *reg)
 
 static int spc_pr_read_keys(int host_no, struct scsi_cmd *cmd)
 {
-	uint32_t alloc_len, avail_len, actual_len, remain_len;
-	uint8_t *buf;
+	uint32_t alloc_len, avail_len;
+	uint8_t *buf, *p;
 	struct registration *reg;
-	uint64_t reg_key;
 	uint16_t asc = ASC_INVALID_FIELD_IN_CDB;
 	uint8_t key = ILLEGAL_REQUEST;
 
@@ -1026,28 +1025,31 @@ static int spc_pr_read_keys(int host_no, struct scsi_cmd *cmd)
 	if (alloc_len < 8)
 		goto sense;
 
-	if (scsi_get_in_edtl(cmd) < alloc_len)
-		goto sense;
-
-	buf = scsi_get_in_buffer(cmd);
-
-	put_unaligned_be32(cmd->dev->prgeneration, &buf[0]);
-	actual_len = 8;
+	/* The 8-byte header and 8 bytes for each reservation key */
 	avail_len = 8;
-	remain_len = alloc_len - 8;
-
 	list_for_each_entry(reg, &cmd->dev->registration_list,
-			    registration_siblings) {
-
-		reg_key = __cpu_to_be64(reg->key);
-		actual_len += spc_memcpy(&buf[actual_len], &remain_len,
-					 (uint8_t *)&reg_key, 8);
+			    registration_siblings)
 		avail_len += 8;
+
+	buf = zalloc(avail_len);
+	if (!buf) {
+		key = HARDWARE_ERROR;
+		asc = ASC_INTERNAL_TGT_FAILURE;
+		goto sense;
 	}
 
+	put_unaligned_be32(cmd->dev->prgeneration, &buf[0]);
 	put_unaligned_be32(avail_len - 8, &buf[4]); /* additional length */
 
-	scsi_set_in_resid_by_actual(cmd, actual_len);
+	p = buf + 8;
+	list_for_each_entry(reg, &cmd->dev->registration_list,
+			    registration_siblings) {
+		put_unaligned_be64(reg->key, p);
+		p += 8;
+	}
+
+	scsi_set_in_data(cmd, buf, min_t(uint32_t, alloc_len, avail_len));
+	free(buf);
 
 	return SAM_STAT_GOOD;
 sense:
@@ -1058,19 +1060,15 @@ sense:
 
 static int spc_pr_read_reservation(int host_no, struct scsi_cmd *cmd)
 {
-	uint32_t alloc_len, add_len, avail_len, actual_len;
+	uint32_t alloc_len, add_len, avail_len;
 	struct registration *reg;
 	uint64_t res_key;
 	uint8_t buf[32];
-	uint8_t *data;
 	uint16_t asc = ASC_INVALID_FIELD_IN_CDB;
 	uint8_t key = ILLEGAL_REQUEST;
 
 	alloc_len = (uint32_t)get_unaligned_be16(&cmd->scb[7]);
 	if (alloc_len < 8)
-		goto sense;
-
-	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 
 	reg = cmd->dev->pr_holder;
@@ -1095,9 +1093,7 @@ static int spc_pr_read_reservation(int host_no, struct scsi_cmd *cmd)
 		buf[21] |= reg->pr_type & 0x0f;
 	}
 
-	data = scsi_get_in_buffer(cmd);
-	actual_len = spc_memcpy(data, &alloc_len, buf, avail_len);
-	scsi_set_in_resid_by_actual(cmd, actual_len);
+	scsi_set_in_data(cmd, buf, min_t(uint32_t, alloc_len, avail_len));
 
 	return SAM_STAT_GOOD;
 sense:
@@ -1108,16 +1104,13 @@ sense:
 
 static int spc_pr_report_capabilities(int host_no, struct scsi_cmd *cmd)
 {
-	uint32_t alloc_len, avail_len, actual_len;
-	uint8_t *data, buf[8];
+	uint32_t alloc_len, avail_len;
+	uint8_t buf[8];
 	uint16_t asc = ASC_INVALID_FIELD_IN_CDB;
 	uint8_t key = ILLEGAL_REQUEST;
 
 	alloc_len = (uint32_t)get_unaligned_be16(&cmd->scb[7]);
 	if (alloc_len < 8)
-		goto sense;
-
-	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 
 	memset(buf, 0, 8);
@@ -1137,9 +1130,7 @@ static int spc_pr_report_capabilities(int host_no, struct scsi_cmd *cmd)
 	buf[4] |= 0x02; /* PR_TYPE_WRITE_EXCLUSIVE */
 	buf[5] |= 0x01; /* PR_TYPE_EXCLUSIVE_ACCESS_ALLREG */
 
-	data = scsi_get_in_buffer(cmd);
-	actual_len = spc_memcpy(data, &alloc_len, buf, avail_len);
-	scsi_set_in_resid_by_actual(cmd, actual_len);
+	scsi_set_in_data(cmd, buf, min_t(uint32_t, alloc_len, avail_len));
 
 	return SAM_STAT_GOOD;
 sense:

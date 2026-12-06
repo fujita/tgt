@@ -49,6 +49,19 @@ def report_opcodes(alloc, options=0, opcode=0, sa=0, rctd=False):
                        0, 0)
 
 
+def persistent_reserve_in(sa, alloc):
+    return struct.pack(">BBBBBBBHB", 0x5e, sa, 0, 0, 0, 0, 0, alloc, 0)
+
+
+def persistent_reserve_out(sa, length, prtype=0):
+    return struct.pack(">BBBBBIB", 0x5f, sa, prtype, 0, 0, length, 0)
+
+
+def pr_out_params(key, sa_key):
+    """The basic PERSISTENT RESERVE OUT parameter list"""
+    return struct.pack(">QQIBBH", key, sa_key, 0, 0, 0, 0)
+
+
 def read_capacity10():
     return bytes([0x25]) + bytes(9)
 
