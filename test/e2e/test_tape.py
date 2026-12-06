@@ -88,7 +88,14 @@ class TapeTest(TgtTestCase):
         res = s.command(mode_sense6(0x3f, 255), read_len=255)
         self.assertGood(res)
         self.assertEqual(res.data[0] + 1, len(res.data))
+        self.assertEqual(res.data[2], 0x10)       # BUFFERED MODE
         self.assertUnderflow(res, 255 - len(res.data))
+        # The allocation length is larger than the EDTL.
+        full = res.data
+        res = s.command(mode_sense6(0x3f, 255), read_len=4)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:4])
+        self.assertOverflow(res, len(full) - 4)
 
     def test_variable_write_read(self):
         s = self.tape()

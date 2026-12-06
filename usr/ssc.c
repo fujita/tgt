@@ -53,28 +53,14 @@ static int ssc_mode_page_update(struct scsi_cmd *cmd, uint8_t *data,
 
 static int ssc_mode_sense(int host_no, struct scsi_cmd *cmd)
 {
-	int ret, idx;
-	uint8_t *data, mode6;
-
-	ret = spc_mode_sense(host_no, cmd);
-	if (ret != SAM_STAT_GOOD)
-		return ret;
-
-	mode6 = (cmd->scb[0] == 0x1a);
-	data = scsi_get_in_buffer(cmd);
-	idx = mode6 ? 2 : 3;
-	if (scsi_get_in_edtl(cmd) <= idx)
-		return ret;
+	/* set the device to report BUFFERED MODE for writes */
+	uint8_t dev_spec = 0x10;
 
 	/* set write protect bit to 1 for readonly devices */
 	if (cmd->dev->attrs.readonly)
-		data[idx] |= 0x80;
+		dev_spec |= 0x80;
 
-	/* set the device to report BUFFERED MODE for writes */
-	data[idx] |= 0x10;
-
-
-	return ret;
+	return spc_mode_sense_dev_spec(cmd, dev_spec);
 }
 
 static int ssc_mode_select(int host_no, struct scsi_cmd *cmd)

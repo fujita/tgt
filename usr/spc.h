@@ -21,6 +21,7 @@ extern tgtadm_err spc_lu_config(struct scsi_lu *lu, char *params);
 extern void spc_lu_exit(struct scsi_lu *lu);
 extern void dump_cdb(struct scsi_cmd *cmd);
 extern int spc_mode_sense(int host_no, struct scsi_cmd *cmd);
+extern int spc_mode_sense_dev_spec(struct scsi_cmd *cmd, uint8_t dev_spec);
 extern tgtadm_err add_mode_page(struct scsi_lu *lu, char *params);
 extern int set_mode_page_changeable_mask(struct scsi_lu *lu, uint8_t pcode,
 					 uint8_t subpcode, uint8_t *mask);

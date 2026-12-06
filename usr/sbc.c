@@ -118,29 +118,15 @@ static int sbc_mode_select(int host_no, struct scsi_cmd *cmd)
 
 static int sbc_mode_sense(int host_no, struct scsi_cmd *cmd)
 {
-	int ret;
-	uint8_t device_specific = 0x10; /* DPOFUA */
-	uint8_t mode6, *data;
-	int idx;
-
-	ret = spc_mode_sense(host_no, cmd);
-	if (ret != SAM_STAT_GOOD)
-		return ret;
+	uint8_t dev_spec = 0x10; /* DPOFUA */
 
 	/*
 	 * If this is a read-only lun, we must set the write protect bit
 	 */
 	if (cmd->dev->attrs.readonly || cmd->dev->attrs.swp)
-		device_specific |= 0x80;
+		dev_spec |= 0x80;
 
-	data = scsi_get_in_buffer(cmd);
-
-	mode6 = (cmd->scb[0] == 0x1a);
-	idx = mode6 ? 2 : 3;
-	if (scsi_get_in_edtl(cmd) > idx)
-		data[idx] = device_specific;
-
-	return SAM_STAT_GOOD;
+	return spc_mode_sense_dev_spec(cmd, dev_spec);
 }
 
 static int sbc_format_unit(int host_no, struct scsi_cmd *cmd)

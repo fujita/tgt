@@ -624,77 +624,61 @@ int set_mode_page_changeable_mask(struct scsi_lu *lu, uint8_t pcode,
 	return 1;
 }
 
-/**
- * build_mode_page - static routine used by spc_mode_sense()
- * @data:	destination pointer
- * @m:		struct mode pointer (src of data)
- *
- * Description: Copy mode page data from list into SCSI data so it can
- * be returned to the initiator
- *
- * Returns number of bytes copied.
- * Returns remaining alloc length in out-param remain_len
- */
-static int build_mode_page(uint8_t *data, struct mode_pg *pg,
-			   uint32_t *avail_len, uint32_t *remain_len,
-			   uint8_t pc)
+/* Return the length of a mode page, its header included. */
+static uint32_t mode_page_len(struct mode_pg *pg)
 {
-	uint8_t hdr[4];
-	uint32_t hdr_size, actual_len;
-	uint8_t *p, *mode_data;
-
-	if (!pg->subpcode) {
-		hdr[0] = pg->pcode;
-		hdr[1] = pg->pcode_size;
-		hdr_size = 2;
-	} else {
-		hdr[0] = pg->pcode | 0x40;
-		hdr[1] = pg->subpcode;
-		hdr[2] = (pg->pcode_size >> 8) & 0xff;
-		hdr[3] = pg->pcode_size & 0xff;
-		hdr_size = 4;
-	}
-	actual_len = spc_memcpy(data, remain_len, hdr, hdr_size);
-	*avail_len += hdr_size;
-
-	p = &data[hdr_size];
-	mode_data = pg->mode_data;
-	if (pc == 1)
-		mode_data += pg->pcode_size;
-	actual_len += spc_memcpy(p, remain_len, mode_data, pg->pcode_size);
-	*avail_len += pg->pcode_size;
-
-	return actual_len;
+	return (pg->subpcode ? 4 : 2) + pg->pcode_size;
 }
 
 /*
- * Set a byte at the given index within dst buffer to val,
- * not exceeding dst_len bytes available at dst.
+ * Write a mode page with its header to data. pc is the PC field of the
+ * CDB. Return the number of bytes written.
  */
-void set_byte_safe(uint8_t *dst, uint32_t index, uint32_t dst_len, int val)
+static uint32_t build_mode_page(uint8_t *data, struct mode_pg *pg,
+				uint8_t pc)
 {
-	if (index < dst_len)
-		dst[index] = (uint8_t)val;
+	uint8_t *mode_data = pg->mode_data;
+	uint32_t hdr_size;
+
+	if (!pg->subpcode) {
+		data[0] = pg->pcode;
+		data[1] = pg->pcode_size;
+		hdr_size = 2;
+	} else {
+		data[0] = pg->pcode | 0x40;
+		data[1] = pg->subpcode;
+		put_unaligned_be16(pg->pcode_size, data + 2);
+		hdr_size = 4;
+	}
+
+	/* The changeable values are stored after the current values. */
+	if (pc == 1)
+		mode_data += pg->pcode_size;
+	memcpy(data + hdr_size, mode_data, pg->pcode_size);
+
+	return hdr_size + pg->pcode_size;
 }
 
 /**
- * spc_mode_sense - Implement SCSI op MODE SENSE(6) and MODE SENSE(10)
+ * spc_mode_sense_dev_spec - MODE SENSE(6) and MODE SENSE(10)
+ * @cmd:	the command
+ * @dev_spec:	the DEVICE-SPECIFIC PARAMETER field of the header
+ *
+ * The DEVICE-SPECIFIC PARAMETER field is defined by each device type.
  *
  * Reference : SPC4r11
  * 6.11 - MODE SENSE(6)
  * 6.12 - MODE SENSE(10)
  */
-int spc_mode_sense(int host_no, struct scsi_cmd *cmd)
+int spc_mode_sense_dev_spec(struct scsi_cmd *cmd, uint8_t dev_spec)
 {
-	uint8_t *data = NULL, *scb;
+	uint8_t *data, *p, *scb = cmd->scb;
 	uint8_t mode6, dbd, blk_desc_len, pcode, pctrl, subpcode;
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_INVALID_FIELD_IN_CDB;
-	uint32_t alloc_len, avail_len, remain_len, actual_len;
-	uint32_t hdr_len, mod_data_len;
-	struct mode_pg *pg;
+	uint32_t alloc_len, avail_len, hdr_len, mod_data_len;
+	struct mode_pg *pg = NULL;
 
-	scb = cmd->scb;
 	mode6 = (scb[0] == 0x1a);
 	dbd = scb[1] & 0x8; /* Disable Block Descriptors */
 	blk_desc_len = dbd ? 0 : BLOCK_DESCRIPTOR_LEN;
@@ -707,8 +691,6 @@ int spc_mode_sense(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 	}
 
-	data = scsi_get_in_buffer(cmd);
-
 	if (mode6) {
 		alloc_len = (uint32_t)scb[4];
 		hdr_len = 4;
@@ -717,57 +699,64 @@ int spc_mode_sense(int host_no, struct scsi_cmd *cmd)
 		hdr_len = 8;
 	}
 
-	if (scsi_get_in_edtl(cmd) < alloc_len)
-		goto sense;
-	memset(data, 0, alloc_len);
-
-	avail_len = hdr_len;
-	actual_len = min_t(uint32_t, alloc_len, hdr_len);
-	remain_len = alloc_len - actual_len;
-
-	if (!dbd) {
-		actual_len += spc_memcpy(data + actual_len,
-					 &remain_len,
-					 cmd->dev->mode_block_descriptor,
-					 BLOCK_DESCRIPTOR_LEN);
-		avail_len += BLOCK_DESCRIPTOR_LEN;
-	}
-
+	avail_len = hdr_len + blk_desc_len;
 	if (pcode == 0x3f) {
-		list_for_each_entry(pg,
-				    &cmd->dev->mode_pages,
-				    mode_pg_siblings) {
-			actual_len += build_mode_page(data + actual_len, pg,
-						      &avail_len, &remain_len,
-						      pctrl);
-		}
+		list_for_each_entry(pg, &cmd->dev->mode_pages,
+				    mode_pg_siblings)
+			avail_len += mode_page_len(pg);
 	} else {
 		pg = find_mode_page(cmd->dev, pcode, subpcode);
 		if (!pg)
 			goto sense;
-		actual_len += build_mode_page(data + actual_len, pg,
-					      &avail_len, &remain_len,
-					      pctrl);
+		avail_len += mode_page_len(pg);
 	}
+
+	data = zalloc(avail_len);
+	if (!data) {
+		key = HARDWARE_ERROR;
+		asc = ASC_INTERNAL_TGT_FAILURE;
+		goto sense;
+	}
+
+	p = data + hdr_len;
+	if (!dbd) {
+		memcpy(p, cmd->dev->mode_block_descriptor,
+		       BLOCK_DESCRIPTOR_LEN);
+		p += BLOCK_DESCRIPTOR_LEN;
+	}
+
+	if (pcode == 0x3f) {
+		list_for_each_entry(pg, &cmd->dev->mode_pages,
+				    mode_pg_siblings)
+			p += build_mode_page(p, pg, pctrl);
+	} else
+		p += build_mode_page(p, pg, pctrl);
 
 	if (mode6) {
 		mod_data_len = avail_len - 1;
-		set_byte_safe(data, 0, alloc_len, mod_data_len & 0xff);
-		set_byte_safe(data, 3, alloc_len, blk_desc_len & 0xff);
+		data[0] = mod_data_len & 0xff;
+		data[2] = dev_spec;
+		data[3] = blk_desc_len;
 	} else {
 		mod_data_len = avail_len - 2;
-		set_byte_safe(data, 0, alloc_len, (mod_data_len >> 8) & 0xff);
-		set_byte_safe(data, 1, alloc_len, mod_data_len & 0xff);
-		set_byte_safe(data, 6, alloc_len, (blk_desc_len >> 8) & 0xff);
-		set_byte_safe(data, 7, alloc_len, blk_desc_len & 0xff);
+		put_unaligned_be16(mod_data_len, data);
+		data[3] = dev_spec;
+		put_unaligned_be16(blk_desc_len, data + 6);
 	}
 
-	scsi_set_in_resid_by_actual(cmd, actual_len);
+	scsi_set_in_data(cmd, data, min_t(uint32_t, alloc_len, avail_len));
+	free(data);
+
 	return SAM_STAT_GOOD;
 sense:
 	scsi_set_in_resid_by_actual(cmd, 0);
 	sense_data_build(cmd, key, asc);
 	return SAM_STAT_CHECK_CONDITION;
+}
+
+int spc_mode_sense(int host_no, struct scsi_cmd *cmd)
+{
+	return spc_mode_sense_dev_spec(cmd, 0);
 }
 
 static int report_opcodes_all(struct scsi_cmd *cmd, int rctd,

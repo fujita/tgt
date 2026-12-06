@@ -239,6 +239,34 @@ class DiskTest(TgtTestCase):
         self.assertEqual(len(res.data), 4)
         self.assertNoResidual(res)
 
+    def test_mode_sense_short_edtl(self):
+        # The allocation length (255) is larger than the EDTL.
+        s = self.disk()
+        full = s.command(mode_sense6(0x3f, 255), read_len=255).data
+        n = len(full)
+        self.assertEqual(full[2], 0x10)           # DPOFUA
+        # The reply does not fit in the EDTL: overflow.
+        res = s.command(mode_sense6(0x3f, 255), read_len=8)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:8])
+        self.assertOverflow(res, n - 8)
+        # The reply fits in the EDTL exactly.
+        res = s.command(mode_sense6(0x3f, 255), read_len=n)
+        self.assertGood(res)
+        self.assertEqual(res.data, full)
+        self.assertNoResidual(res)
+        # The reply is shorter than the EDTL: underflow.
+        res = s.command(mode_sense6(0x3f, 255), read_len=n + 14)
+        self.assertGood(res)
+        self.assertEqual(res.data, full)
+        self.assertUnderflow(res, 14)
+        # MODE SENSE(10): the header is 4 bytes longer.
+        res = s.command(mode_sense10(0x3f, 4096), read_len=8)
+        self.assertGood(res)
+        self.assertEqual(struct.unpack_from(">H", res.data)[0] + 2, n + 4)
+        self.assertEqual(res.data[3], 0x10)
+        self.assertOverflow(res, n + 4 - 8)
+
     def test_reservation(self):
         a = self.disk()
         b = self.disk()

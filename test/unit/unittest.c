@@ -353,6 +353,65 @@ static void test_mode_sense(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_mode_sense_short_edtl(void)
+{
+	uint8_t cdb[6] = {MODE_SENSE, 0, 0x3f, 0, 255, 0};
+	uint8_t cdb10[10] = {MODE_SENSE_10, 0, 0x3f, 0, 0, 0, 0, 0x10, 0, 0};
+	struct unit_cmd *cmd;
+	uint32_t len;
+
+	cmd = run_read(DISK_TID, cdb, 6, 255);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	len = transfer_len(cmd);
+	unit_cmd_free(cmd);
+
+	/*
+	 * The allocation length is larger than the EDTL. The reply does
+	 * not fit in the EDTL: overflow.
+	 */
+	cmd = run_read(DISK_TID, cdb, 6, 8);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 8);
+	CHECK_EQ(resid(cmd), -(int32_t)(len - 8));
+	/* The mode data length is not truncated. */
+	CHECK_EQ(cmd->in[0] + 1, len);
+	/* DPOFUA in the device-specific parameter */
+	CHECK_EQ(cmd->in[2], 0x10);
+	CHECK_EQ(cmd->in[3], 8);
+	unit_cmd_free(cmd);
+
+	/* The reply fits in the EDTL exactly. */
+	cmd = run_read(DISK_TID, cdb, 6, len);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), len);
+	CHECK_EQ(resid(cmd), 0);
+	unit_cmd_free(cmd);
+
+	/* The reply is shorter than the EDTL: underflow. */
+	cmd = run_read(DISK_TID, cdb, 6, len + 14);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), len);
+	CHECK_EQ(resid(cmd), 14);
+	unit_cmd_free(cmd);
+
+	/* MODE SENSE(10) with an allocation length of 4096 */
+	cmd = run_read(DISK_TID, cdb10, 10, 8);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 8);
+	CHECK_EQ(resid(cmd), -(int32_t)(len + 4 - 8));
+	CHECK_EQ((cmd->in[0] << 8 | cmd->in[1]) + 2, len + 4);
+	CHECK_EQ(cmd->in[3], 0x10);
+	unit_cmd_free(cmd);
+
+	/* The allocation length ends before the device-specific parameter. */
+	cdb[4] = 2;
+	cmd = run_read(DISK_TID, cdb, 6, 255);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 2);
+	CHECK_EQ(resid(cmd), 253);
+	unit_cmd_free(cmd);
+}
+
 /* SBC commands */
 
 static void test_read_capacity(void)
@@ -859,6 +918,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_request_sense);
 	UNIT_RUN(test_request_sense_short_edtl);
 	UNIT_RUN(test_mode_sense);
+	UNIT_RUN(test_mode_sense_short_edtl);
 
 	UNIT_RUN(test_read_capacity);
 	UNIT_RUN(test_read);
