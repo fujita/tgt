@@ -799,6 +799,28 @@ static void test_read_capacity(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_read_capacity_short_edtl(void)
+{
+	uint8_t cdb[10] = {READ_CAPACITY};
+	struct unit_cmd *cmd;
+
+	/* The 8 bytes of the reply do not fit in the EDTL: overflow. */
+	cmd = run_read(DISK_TID, cdb, 10, 4);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 4);
+	CHECK_EQ(resid(cmd), -4);
+	CHECK_EQ(get_be32(cmd->in), DISK_BLOCKS - 1);
+	unit_cmd_free(cmd);
+
+	/* The reply is shorter than the EDTL: underflow. */
+	cmd = run_read(DISK_TID, cdb, 10, 20);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 8);
+	CHECK_EQ(resid(cmd), 12);
+	CHECK_EQ(get_be32(cmd->in + 4), 512);
+	unit_cmd_free(cmd);
+}
+
 static void test_read(void)
 {
 	uint8_t cdb[10], expect[4 * 512];
@@ -1299,6 +1321,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_mode_page_limit);
 
 	UNIT_RUN(test_read_capacity);
+	UNIT_RUN(test_read_capacity_short_edtl);
 	UNIT_RUN(test_read);
 	UNIT_RUN(test_read_underflow);
 	UNIT_RUN(test_read_overflow);

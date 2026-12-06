@@ -417,7 +417,7 @@ static int sbc_release(int host_no, struct scsi_cmd *cmd)
 
 static int sbc_read_capacity(int host_no, struct scsi_cmd *cmd)
 {
-	uint32_t *data;
+	uint8_t data[8];
 	unsigned int bshift;
 	uint64_t size;
 	uint8_t *scb = cmd->scb;
@@ -435,19 +435,13 @@ static int sbc_read_capacity(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 	}
 
-	if (scsi_get_in_edtl(cmd) < 8)
-		goto overflow;
-
-	data = scsi_get_in_buffer(cmd);
 	bshift = cmd->dev->blk_shift;
 	size = cmd->dev->size >> bshift;
 
-	data[0] = (size >> 32) ?
-		__cpu_to_be32(0xffffffff) : __cpu_to_be32(size - 1);
-	data[1] = __cpu_to_be32(1U << bshift);
+	put_unaligned_be32((size >> 32) ? 0xffffffff : size - 1, data);
+	put_unaligned_be32(1U << bshift, data + 4);
 
-overflow:
-	scsi_set_in_resid_by_actual(cmd, 8);
+	scsi_set_in_data(cmd, data, sizeof(data));
 	return SAM_STAT_GOOD;
 sense:
 	scsi_set_in_resid_by_actual(cmd, 0);
