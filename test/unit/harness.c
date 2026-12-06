@@ -116,14 +116,14 @@ struct unit_cmd *unit_cmd_run(int tid, uint64_t lun, const uint8_t *cdb,
 		memset(cmd->in, UNIT_STALE_BYTE, in_len);
 		cmd->in_len = in_len;
 		scsi_set_in_buffer(scmd, cmd->in);
-		scsi_set_in_length(scmd, in_len);
+		scsi_set_in_edtl(scmd, in_len);
 	}
 	if (out_len) {
 		cmd->out = malloc(out_len);
 		memcpy(cmd->out, out, out_len);
 		cmd->out_len = out_len;
 		scsi_set_out_buffer(scmd, cmd->out);
-		scsi_set_out_length(scmd, out_len);
+		scsi_set_out_edtl(scmd, out_len);
 	}
 	if (in_len && out_len)
 		scsi_set_data_dir(scmd, DATA_BIDIRECTIONAL);

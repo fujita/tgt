@@ -493,7 +493,7 @@ static void tape_rdwr_request(struct scsi_cmd *cmd)
 			break;
 		}
 
-		length = scsi_get_in_length(cmd);
+		length = scsi_get_in_edtl(cmd);
 		count = get_unaligned_be24(&cmd->scb[2]);
 		buf = scsi_get_in_buffer(cmd);
 
@@ -514,7 +514,7 @@ static void tape_rdwr_request(struct scsi_cmd *cmd)
 
 		buf = scsi_get_out_buffer(cmd);
 		count = get_unaligned_be24(&cmd->scb[2]);
-		length = scsi_get_out_length(cmd);
+		length = scsi_get_out_edtl(cmd);
 
 		if (!fixed) {
 			block_length = length;
@@ -590,7 +590,7 @@ static void tape_rdwr_request(struct scsi_cmd *cmd)
 	{
 		int service_action = cmd->scb[1] & 0x1f;
 		uint8_t *data = scsi_get_in_buffer(cmd);
-		length = scsi_get_in_length(cmd);
+		length = scsi_get_in_edtl(cmd);
 
 		dprintf("Size of in_buffer = %u\n", length);
 		dprintf("Sizeof(buf): %zd\n", sizeof(buf));

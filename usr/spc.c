@@ -284,7 +284,7 @@ int spc_inquiry(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 
 	alloc_len = (uint32_t)get_unaligned_be16(&scb[3]);
-	if (scsi_get_in_length(cmd) < alloc_len)
+	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 
 	memset(buf, 0, sizeof(buf));
@@ -388,7 +388,7 @@ int spc_report_luns(int host_no, struct scsi_cmd *cmd)
 	if (alloc_len < 16)
 		goto sense;
 
-	if (scsi_get_in_length(cmd) < alloc_len)
+	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 
 	data = scsi_get_in_buffer(cmd);
@@ -513,7 +513,7 @@ int spc_mode_select(int host_no, struct scsi_cmd *cmd,
 		goto sense;
 	}
 
-	in_len = scsi_get_out_length(cmd);
+	in_len = scsi_get_out_edtl(cmd);
 	data = scsi_get_out_buffer(cmd);
 
 	if (scb[0] == MODE_SELECT) {
@@ -721,7 +721,7 @@ int spc_mode_sense(int host_no, struct scsi_cmd *cmd)
 		hdr_len = 8;
 	}
 
-	if (scsi_get_in_length(cmd) < alloc_len)
+	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 	memset(data, 0, alloc_len);
 
@@ -940,7 +940,7 @@ int spc_report_supported_opcodes(int host_no, struct scsi_cmd *cmd)
 	requested_service_action = get_unaligned_be16(&cmd->scb[4]);
 
 	alloc_len = get_unaligned_be32(&cmd->scb[6]);
-	if (scsi_get_in_length(cmd) < alloc_len)
+	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 
 	rctd = cmd->scb[2] & 0x80;
@@ -1054,7 +1054,7 @@ static int spc_pr_read_keys(int host_no, struct scsi_cmd *cmd)
 	if (alloc_len < 8)
 		goto sense;
 
-	if (scsi_get_in_length(cmd) < alloc_len)
+	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 
 	buf = scsi_get_in_buffer(cmd);
@@ -1098,7 +1098,7 @@ static int spc_pr_read_reservation(int host_no, struct scsi_cmd *cmd)
 	if (alloc_len < 8)
 		goto sense;
 
-	if (scsi_get_in_length(cmd) < alloc_len)
+	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 
 	reg = cmd->dev->pr_holder;
@@ -1145,7 +1145,7 @@ static int spc_pr_report_capabilities(int host_no, struct scsi_cmd *cmd)
 	if (alloc_len < 8)
 		goto sense;
 
-	if (scsi_get_in_length(cmd) < alloc_len)
+	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 
 	memset(buf, 0, 8);
@@ -1288,7 +1288,7 @@ static int check_pr_out_basic_parameter(struct scsi_cmd *cmd)
 	if (param_list_len != 24)
 		return 1;
 
-	if (scsi_get_out_length(cmd) < 24)
+	if (scsi_get_out_edtl(cmd) < 24)
 		return 1;
 
 	buf = scsi_get_out_buffer(cmd);
@@ -1651,7 +1651,7 @@ static int spc_pr_register_and_move(int host_no, struct scsi_cmd *cmd)
 	if (param_list_len < 24)
 		goto sense;
 
-	if (scsi_get_out_length(cmd) < param_list_len)
+	if (scsi_get_out_edtl(cmd) < param_list_len)
 		goto sense;
 
 	buf = scsi_get_out_buffer(cmd);
@@ -1772,7 +1772,7 @@ int spc_request_sense(int host_no, struct scsi_cmd *cmd)
 	uint32_t alloc_len, actual_len;
 
 	alloc_len = (uint32_t)cmd->scb[4];
-	alloc_len = min_t(uint32_t, alloc_len, scsi_get_in_length(cmd));
+	alloc_len = min_t(uint32_t, alloc_len, scsi_get_in_edtl(cmd));
 
 	sense_data_build(cmd, NO_SENSE, NO_ADDITIONAL_SENSE);
 

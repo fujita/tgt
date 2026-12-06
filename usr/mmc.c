@@ -140,7 +140,7 @@ static int mmc_read_capacity(int host_no, struct scsi_cmd *cmd)
 		return SAM_STAT_CHECK_CONDITION;
 	}
 
-	if (scsi_get_in_length(cmd) < 8)
+	if (scsi_get_in_edtl(cmd) < 8)
 		goto overflow;
 
 	data = scsi_get_in_buffer(cmd);
@@ -275,7 +275,7 @@ static int mmc_read_toc(int host_no, struct scsi_cmd *cmd)
 	}
 
 	memcpy(scsi_get_in_buffer(cmd), data,
-	       min(scsi_get_in_length(cmd), (uint32_t) sizeof(buf)));
+	       min(scsi_get_in_edtl(cmd), (uint32_t) sizeof(buf)));
 
 	/* The TOC Data Length field does not count its own 2 bytes. */
 	scsi_set_in_resid_by_actual(cmd, get_unaligned_be16(data) + 2);
@@ -457,7 +457,7 @@ static int mmc_read_disc_information(int host_no, struct scsi_cmd *cmd)
 	}
 
 	memcpy(scsi_get_in_buffer(cmd), buf,
-	       min_t(uint32_t, scsi_get_in_length(cmd), sizeof(buf)));
+	       min_t(uint32_t, scsi_get_in_edtl(cmd), sizeof(buf)));
 	return SAM_STAT_GOOD;
 }
 
@@ -1011,7 +1011,7 @@ static int mmc_get_configuration(int host_no, struct scsi_cmd *cmd)
 	tmp = data-buf;
 
 	memcpy(scsi_get_in_buffer(cmd), buf,
-	       min_t(uint32_t, scsi_get_in_length(cmd), sizeof(buf)));
+	       min_t(uint32_t, scsi_get_in_edtl(cmd), sizeof(buf)));
 
 	/* dont report overflow/underflow for GET CONFIGURATION */
 	return SAM_STAT_GOOD;
@@ -1393,7 +1393,7 @@ static int mmc_read_track_information(int host_no, struct scsi_cmd *cmd)
 		buf[0] = (tmp >> 8) & 0xff;
 		buf[1] = tmp & 0xff;
 		memcpy(scsi_get_in_buffer(cmd), buf,
-		       min_t(uint32_t, scsi_get_in_length(cmd), sizeof(buf)));
+		       min_t(uint32_t, scsi_get_in_edtl(cmd), sizeof(buf)));
 		return SAM_STAT_GOOD;
 	}
 
@@ -1448,7 +1448,7 @@ static int mmc_read_buffer_capacity(int host_no, struct scsi_cmd *cmd)
 		buf[11] = tmp & 0xff;
 
 		memcpy(scsi_get_in_buffer(cmd), buf,
-		       min(scsi_get_in_length(cmd), (uint32_t) sizeof(buf)));
+		       min(scsi_get_in_edtl(cmd), (uint32_t) sizeof(buf)));
 		scsi_set_in_resid_by_actual(cmd, buf[1] + 2);
 		return SAM_STAT_GOOD;
 	}
@@ -1764,7 +1764,7 @@ static int mmc_get_performance(int host_no, struct scsi_cmd *cmd)
 		buf[2] = (tmp >> 8) & 0xff;
 		buf[3] = tmp & 0xff;
 		memcpy(scsi_get_in_buffer(cmd), buf,
-		       min_t(uint32_t, scsi_get_in_length(cmd), sizeof(buf)));
+		       min_t(uint32_t, scsi_get_in_edtl(cmd), sizeof(buf)));
 		return SAM_STAT_GOOD;
 
 	}
@@ -2149,7 +2149,7 @@ static int mmc_read_dvd_structure(int host_no, struct scsi_cmd *cmd)
 			buf[3] = 0;
 			memcpy(scsi_get_in_buffer(cmd), buf,
 			       min_t(uint32_t,
-				     scsi_get_in_length(cmd), sizeof(buf)));
+				     scsi_get_in_edtl(cmd), sizeof(buf)));
 			return SAM_STAT_GOOD;
 		}
 	}

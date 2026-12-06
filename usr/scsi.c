@@ -491,14 +491,14 @@ int scsi_cmd_perform(int host_no, struct scsi_cmd *cmd)
 	struct it_nexus_lu_info *itn_lu;
 
 	if (scsi_get_data_dir(cmd) == DATA_WRITE) {
-		cmd->itn_lu_info->stat.wr_subm_bytes += scsi_get_out_length(cmd);
+		cmd->itn_lu_info->stat.wr_subm_bytes += scsi_get_out_edtl(cmd);
 		cmd->itn_lu_info->stat.wr_subm_cmds++;
 	} else if (scsi_get_data_dir(cmd) == DATA_READ) {
-		cmd->itn_lu_info->stat.rd_subm_bytes += scsi_get_in_length(cmd);
+		cmd->itn_lu_info->stat.rd_subm_bytes += scsi_get_in_edtl(cmd);
 		cmd->itn_lu_info->stat.rd_subm_cmds++;
 	} else if (scsi_get_data_dir(cmd) == DATA_BIDIRECTIONAL) {
-		cmd->itn_lu_info->stat.wr_subm_bytes += scsi_get_out_length(cmd);
-		cmd->itn_lu_info->stat.rd_subm_bytes += scsi_get_in_length(cmd);
+		cmd->itn_lu_info->stat.wr_subm_bytes += scsi_get_out_edtl(cmd);
+		cmd->itn_lu_info->stat.rd_subm_bytes += scsi_get_in_edtl(cmd);
 		cmd->itn_lu_info->stat.bidir_subm_cmds++;
 	}
 

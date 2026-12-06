@@ -2014,8 +2014,8 @@ static void iser_scsi_cmd_iosubmit(struct iser_task *task, int not_last)
 	scmd->state = 0;
 	if (not_last)
 		set_cmd_not_last(scmd);
-	scsi_set_in_length(scmd, 0);
-	scsi_set_out_length(scmd, 0);
+	scsi_set_in_edtl(scmd, 0);
+	scsi_set_out_edtl(scmd, 0);
 
 	if (task->is_write) {
 		/* It's either the last buffer, which is RDMA,
@@ -2037,14 +2037,14 @@ static void iser_scsi_cmd_iosubmit(struct iser_task *task, int not_last)
 		}
 
 		scsi_set_out_buffer(scmd, data_buf->addr);
-		scsi_set_out_length(scmd, task->out_len);
+		scsi_set_out_edtl(scmd, task->out_len);
 	}
 	if (task->is_read) {
 		/* ToDo: multiple RDMA-Read buffers */
 		data_buf = list_entry(task->in_buf_list.next,
 				      struct iser_membuf, task_list);
 		scsi_set_in_buffer(scmd, data_buf->addr);
-		scsi_set_in_length(scmd, task->in_len);
+		scsi_set_in_edtl(scmd, task->in_len);
 	}
 
 	scmd->cmd_itn_id = session->tsih;
@@ -2121,7 +2121,7 @@ static int iser_scsi_cmd_done(uint64_t nid, int result,
 		"in_len:%d out_len:%d rsd:%d birsd:%d\n",
 		task, task->tag, rsp_bhs->cmd_status,
 		conn->h.stat_sn-1, rsp_bhs->flags,
-		scsi_get_in_length(scmd), scsi_get_out_length(scmd),
+		scsi_get_in_edtl(scmd), scsi_get_out_edtl(scmd),
 		ntohl(rsp_bhs->residual_count),
 		ntohl(rsp_bhs->bi_residual_count));
 

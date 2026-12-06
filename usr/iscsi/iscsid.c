@@ -1339,10 +1339,10 @@ static int iscsi_target_cmd_queue(struct iscsi_task *task)
 	data_len = ntohl(req->data_length);
 	/* figure out incoming (write) and outgoing (read) sizes */
 	if (dir == DATA_WRITE || dir == DATA_BIDIRECTIONAL) {
-		scsi_set_out_length(scmd, data_len);
+		scsi_set_out_edtl(scmd, data_len);
 		scsi_set_out_buffer(scmd, task->data);
 	} else if (dir == DATA_READ) {
-		scsi_set_in_length(scmd, data_len);
+		scsi_set_in_edtl(scmd, data_len);
 		scsi_set_in_buffer(scmd, task->data);
 	}
 
@@ -1972,7 +1972,7 @@ static int iscsi_scsi_cmd_rx_done(struct iscsi_task *task)
 			return -ENOMEM;
 
 		scsi_set_in_buffer(scmd, buf);
-		scsi_set_in_length(scmd, bidi_len);
+		scsi_set_in_edtl(scmd, bidi_len);
 	}
 
 	return 0;

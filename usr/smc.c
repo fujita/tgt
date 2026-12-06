@@ -316,7 +316,7 @@ static int smc_read_element_status(int host_no, struct scsi_cmd *cmd)
 	req_start_elem = __be16_to_cpu(*(uint16_t *)(scb + 2));
 	alloc_len = 0xffffff & __be32_to_cpu(*(uint32_t *)(scb + 6));
 
-	if (scsi_get_in_length(cmd) < alloc_len)
+	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 
 	elementSize = determine_element_sz(dvcid, voltag);

@@ -137,7 +137,7 @@ static int sbc_mode_sense(int host_no, struct scsi_cmd *cmd)
 
 	mode6 = (cmd->scb[0] == 0x1a);
 	idx = mode6 ? 2 : 3;
-	if (scsi_get_in_length(cmd) > idx)
+	if (scsi_get_in_edtl(cmd) > idx)
 		data[idx] = device_specific;
 
 	return SAM_STAT_GOOD;
@@ -310,8 +310,8 @@ static int sbc_rw(int host_no, struct scsi_cmd *cmd)
 			goto sense;
 		}
 		/* Fail of DataOut is neither ==0 or ==blocksize */
-		if (scsi_get_out_length(cmd) &&
-		    blocksize != scsi_get_out_length(cmd)) {
+		if (scsi_get_out_edtl(cmd) &&
+		    blocksize != scsi_get_out_edtl(cmd)) {
 			key = ILLEGAL_REQUEST;
 			asc = ASC_PARAMETER_LIST_LENGTH_ERR;
 			goto sense;
@@ -371,7 +371,7 @@ static int sbc_rw(int host_no, struct scsi_cmd *cmd)
 	case READ_10:
 	case READ_12:
 	case READ_16:
-		if (cmd->tl != scsi_get_in_length(cmd))
+		if (cmd->tl != scsi_get_in_edtl(cmd))
 			scsi_set_in_resid_by_actual(cmd, cmd->tl);
 		break;
 	case WRITE_6:
@@ -381,15 +381,15 @@ static int sbc_rw(int host_no, struct scsi_cmd *cmd)
 	case WRITE_VERIFY:
 	case WRITE_VERIFY_12:
 	case WRITE_VERIFY_16:
-		if (cmd->tl != scsi_get_out_length(cmd)) {
+		if (cmd->tl != scsi_get_out_edtl(cmd)) {
 			scsi_set_out_resid_by_actual(cmd, cmd->tl);
 
 			/* We need to clamp the size of the in-buffer
 			 * so that we dont try to write > cmd->tl in the
 			 * backend store.
 			 */
-			if (cmd->tl < scsi_get_out_length(cmd)) {
-				scsi_set_out_length(cmd, cmd->tl);
+			if (cmd->tl < scsi_get_out_edtl(cmd)) {
+				scsi_set_out_edtl(cmd, cmd->tl);
 			}
 		}
 		break;
@@ -449,7 +449,7 @@ static int sbc_read_capacity(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 	}
 
-	if (scsi_get_in_length(cmd) < 8)
+	if (scsi_get_in_edtl(cmd) < 8)
 		goto overflow;
 
 	data = scsi_get_in_buffer(cmd);
@@ -553,7 +553,7 @@ static int sbc_readcapacity16(int host_no, struct scsi_cmd *cmd)
 	}
 
 	alloc_len = get_unaligned_be32(&cmd->scb[10]);
-	if (scsi_get_in_length(cmd) < alloc_len)
+	if (scsi_get_in_edtl(cmd) < alloc_len)
 		goto sense;
 
 	data = buf;
@@ -606,7 +606,7 @@ static int sbc_getlbastatus(int host_no, struct scsi_cmd *cmd)
 	}
 
 	alloc_len = get_unaligned_be32(&cmd->scb[10]);
-	if (alloc_len < 4 || scsi_get_in_length(cmd) < alloc_len) {
+	if (alloc_len < 4 || scsi_get_in_edtl(cmd) < alloc_len) {
 		key = ILLEGAL_REQUEST;
 		asc = ASC_INVALID_FIELD_IN_CDB;
 		goto sense;

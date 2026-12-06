@@ -89,7 +89,7 @@ static void bs_aio_iocb_prep(struct bs_aio_info *info, int idx,
 	case WRITE_16:
 		iocb->aio_lio_opcode = IO_CMD_PWRITE;
 		iocb->u.c.buf = scsi_get_out_buffer(cmd);
-		iocb->u.c.nbytes = scsi_get_out_length(cmd);
+		iocb->u.c.nbytes = scsi_get_out_edtl(cmd);
 
 		dprintf("prep WR cmd:%p op:%x buf:0x%p sz:%lx\n",
 			cmd, scsi_op, iocb->u.c.buf, iocb->u.c.nbytes);
@@ -101,7 +101,7 @@ static void bs_aio_iocb_prep(struct bs_aio_info *info, int idx,
 	case READ_16:
 		iocb->aio_lio_opcode = IO_CMD_PREAD;
 		iocb->u.c.buf = scsi_get_in_buffer(cmd);
-		iocb->u.c.nbytes = scsi_get_in_length(cmd);
+		iocb->u.c.nbytes = scsi_get_in_edtl(cmd);
 
 		dprintf("prep RD cmd:%p op:%x buf:0x%p sz:%lx\n",
 			cmd, scsi_op, iocb->u.c.buf, iocb->u.c.nbytes);
@@ -251,10 +251,10 @@ static void bs_aio_complete_one(struct io_event *ep)
 	case WRITE_10:
 	case WRITE_12:
 	case WRITE_16:
-		length = scsi_get_out_length(cmd);
+		length = scsi_get_out_edtl(cmd);
 		break;
 	default:
-		length = scsi_get_in_length(cmd);
+		length = scsi_get_in_edtl(cmd);
 		break;
 	}
 

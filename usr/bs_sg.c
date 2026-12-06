@@ -141,9 +141,9 @@ static int bs_bsg_cmd_submit(struct scsi_cmd *cmd)
 	io_hdr.request_len = cmd->scb_len;
 	io_hdr.request = (unsigned long )cmd->scb;
 
-	io_hdr.dout_xfer_len = scsi_get_out_length(cmd);
+	io_hdr.dout_xfer_len = scsi_get_out_edtl(cmd);
 	io_hdr.dout_xferp = (unsigned long)scsi_get_out_buffer(cmd);
-	io_hdr.din_xfer_len = scsi_get_in_length(cmd);
+	io_hdr.din_xfer_len = scsi_get_in_edtl(cmd);
 	io_hdr.din_xferp = (unsigned long)scsi_get_in_buffer(cmd);
 
 	io_hdr.max_response_len = sizeof(cmd->sense_buffer);
@@ -206,11 +206,11 @@ static int bs_sg_cmd_submit(struct scsi_cmd *cmd)
 
 	if (scsi_get_data_dir(cmd) == DATA_WRITE) {
 		io_hdr.dxfer_direction = SG_DXFER_TO_DEV;
-		io_hdr.dxfer_len = scsi_get_out_length(cmd);
+		io_hdr.dxfer_len = scsi_get_out_edtl(cmd);
 		io_hdr.dxferp = (void *)scsi_get_out_buffer(cmd);
 	} else {
 		io_hdr.dxfer_direction = SG_DXFER_FROM_DEV;
-		io_hdr.dxfer_len = scsi_get_in_length(cmd);
+		io_hdr.dxfer_len = scsi_get_in_edtl(cmd);
 		io_hdr.dxferp = (void *)scsi_get_in_buffer(cmd);
 	}
 	io_hdr.mx_sb_len = sizeof(cmd->sense_buffer);
@@ -254,11 +254,11 @@ static void bs_bsg_cmd_complete(int fd, int events, void *data)
 		uint32_t actual_len;
 
 		if (io_hdr.dout_resid) {
-			actual_len = scsi_get_out_length(cmd) - io_hdr.dout_resid;
+			actual_len = scsi_get_out_edtl(cmd) - io_hdr.dout_resid;
 			scsi_set_out_resid_by_actual(cmd, actual_len);
 		}
 		if (io_hdr.din_resid) {
-			actual_len = scsi_get_in_length(cmd) - io_hdr.din_resid;
+			actual_len = scsi_get_in_edtl(cmd) - io_hdr.din_resid;
 			scsi_set_in_resid_by_actual(cmd, actual_len);
 		}
 	} else {

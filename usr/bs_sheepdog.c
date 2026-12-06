@@ -1335,7 +1335,7 @@ static void bs_sheepdog_request(struct scsi_cmd *cmd)
 	case WRITE_10:
 	case WRITE_12:
 	case WRITE_16:
-		length = scsi_get_out_length(cmd);
+		length = scsi_get_out_edtl(cmd);
 
 		myself.min_idx = cmd->offset / object_size;
 		myself.max_idx = (cmd->offset + length + (object_size - 1))
@@ -1353,7 +1353,7 @@ static void bs_sheepdog_request(struct scsi_cmd *cmd)
 	case READ_10:
 	case READ_12:
 	case READ_16:
-		length = scsi_get_in_length(cmd);
+		length = scsi_get_in_edtl(cmd);
 
 		myself.min_idx = cmd->offset / object_size;
 		myself.max_idx = (cmd->offset + length + (object_size - 1))

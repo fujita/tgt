@@ -1139,9 +1139,9 @@ int target_cmd_queue(int tid, struct scsi_cmd *cmd)
 
 	/* by default assume zero residual counts */
 	scsi_set_in_resid(cmd, 0);
-	scsi_set_in_transfer_len(cmd, scsi_get_in_length(cmd));
+	scsi_set_in_transfer_len(cmd, scsi_get_in_edtl(cmd));
 	scsi_set_out_resid(cmd, 0);
-	scsi_set_out_transfer_len(cmd, scsi_get_out_length(cmd));
+	scsi_set_out_transfer_len(cmd, scsi_get_out_edtl(cmd));
 
 	/*
 	 * Call struct scsi_lu->cmd_perform() that will either be setup for
@@ -1168,8 +1168,8 @@ int target_cmd_perform(int tid, struct scsi_cmd *cmd)
 	 * This is a temporary workaround. Remove it when each handler
 	 * sets the length of the data it returns.
 	 */
-	if (scsi_get_in_length(cmd))
-		memset(scsi_get_in_buffer(cmd), 0, scsi_get_in_length(cmd));
+	if (scsi_get_in_edtl(cmd))
+		memset(scsi_get_in_buffer(cmd), 0, scsi_get_in_edtl(cmd));
 
 	cmd_hlist_insert(cmd->it_nexus, cmd);
 
@@ -1185,7 +1185,7 @@ int target_cmd_perform(int tid, struct scsi_cmd *cmd)
 		dprintf("%" PRIx64 " %x %p %p %" PRIu64 " %u %u %d %d\n",
 			cmd->tag, cmd->scb[0], scsi_get_out_buffer(cmd),
 			scsi_get_in_buffer(cmd), cmd->offset,
-			scsi_get_out_length(cmd), scsi_get_in_length(cmd),
+			scsi_get_out_edtl(cmd), scsi_get_in_edtl(cmd),
 			result, cmd_async(cmd));
 
 		set_cmd_processed(cmd);
@@ -1216,7 +1216,7 @@ int target_cmd_perform_passthrough(int tid, struct scsi_cmd *cmd)
 	dprintf("%" PRIx64 " %x %p %p %" PRIu64 " %u %u %d %d\n",
 		cmd->tag, cmd->scb[0], scsi_get_out_buffer(cmd),
 		scsi_get_in_buffer(cmd), cmd->offset,
-		scsi_get_out_length(cmd), scsi_get_in_length(cmd),
+		scsi_get_out_edtl(cmd), scsi_get_in_edtl(cmd),
 		result, cmd_async(cmd));
 
 	set_cmd_processed(cmd);
@@ -1234,14 +1234,14 @@ void target_cmd_io_done(struct scsi_cmd *cmd, int result)
 
 	scsi_set_result(cmd, result);
 	if (cmd_dir == DATA_WRITE) {
-		stat->wr_done_bytes += scsi_get_out_length(cmd);
+		stat->wr_done_bytes += scsi_get_out_edtl(cmd);
 		stat->wr_done_cmds++;
 	} else if (cmd_dir == DATA_READ) {
-		stat->rd_done_bytes += scsi_get_in_length(cmd);
+		stat->rd_done_bytes += scsi_get_in_edtl(cmd);
 		stat->rd_done_cmds++;
 	} else if (cmd_dir == DATA_BIDIRECTIONAL) {
-		stat->wr_done_bytes += scsi_get_out_length(cmd);
-		stat->rd_done_bytes += scsi_get_in_length(cmd);
+		stat->wr_done_bytes += scsi_get_out_edtl(cmd);
+		stat->rd_done_bytes += scsi_get_in_edtl(cmd);
 		stat->bidir_done_cmds++;
 	}
 	if (result != SAM_STAT_GOOD)
@@ -1291,8 +1291,8 @@ static void __cmd_done(struct target *target, struct scsi_cmd *cmd)
 	cmd_hlist_remove(cmd);
 
 	dprintf("%p %p %u %u\n", scsi_get_out_buffer(cmd),
-		scsi_get_in_buffer(cmd), scsi_get_out_length(cmd),
-		scsi_get_in_length(cmd));
+		scsi_get_in_buffer(cmd), scsi_get_out_edtl(cmd),
+		scsi_get_in_edtl(cmd));
 
 	q = &cmd->dev->cmd_queue;
 	q->active_cmd--;
@@ -1312,8 +1312,8 @@ static void __cmd_done(struct target *target, struct scsi_cmd *cmd)
 void __cmd_done_passthrough(struct target *target, struct scsi_cmd *cmd)
 {
 	dprintf("%p %p %u %u\n", scsi_get_out_buffer(cmd),
-		scsi_get_in_buffer(cmd), scsi_get_out_length(cmd),
-		scsi_get_in_length(cmd));
+		scsi_get_in_buffer(cmd), scsi_get_out_edtl(cmd),
+		scsi_get_in_edtl(cmd));
 }
 
 void target_cmd_done(struct scsi_cmd *cmd)

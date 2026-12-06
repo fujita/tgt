@@ -13,7 +13,11 @@ enum data_direction {
 
 struct scsi_data_buffer {
 	uint64_t buffer;
-	uint32_t length;
+	/*
+	 * Expected Data Transfer Length (RFC 7143) of this direction.
+	 * Only the transport sets it.
+	 */
+	uint32_t edtl;
 	uint32_t transfer_len;
 	int32_t resid;
 };
@@ -81,7 +85,7 @@ static inline type scsi_get_##dir##_##field(struct scsi_cmd *scmd)		\
 	return get_cast (scmd->dir##_sdb.field);				\
 }
 
-scsi_data_buffer_accessor(length, uint32_t, ,);
+scsi_data_buffer_accessor(edtl, uint32_t, ,);
 scsi_data_buffer_accessor(transfer_len, uint32_t, ,);
 scsi_data_buffer_accessor(resid, int32_t, ,);
 scsi_data_buffer_accessor(buffer, void *, (unsigned long), (void *)(unsigned long));
@@ -89,14 +93,14 @@ scsi_data_buffer_accessor(buffer, void *, (unsigned long), (void *)(unsigned lon
 static inline void scsi_set_in_resid_by_actual(struct scsi_cmd *scmd,
 					       uint32_t transfer_len)
 {
-	uint32_t expected_len = scsi_get_in_length(scmd);
+	uint32_t edtl = scsi_get_in_edtl(scmd);
 	int32_t resid;
 
-	if (transfer_len <= expected_len)
-		resid = expected_len - transfer_len;
+	if (transfer_len <= edtl)
+		resid = edtl - transfer_len;
 	else {
-		resid = -(int32_t)(transfer_len - expected_len);
-		transfer_len = expected_len;
+		resid = -(int32_t)(transfer_len - edtl);
+		transfer_len = edtl;
 	}
 	scsi_set_in_transfer_len(scmd, transfer_len);
 	scsi_set_in_resid(scmd, resid);
@@ -105,14 +109,14 @@ static inline void scsi_set_in_resid_by_actual(struct scsi_cmd *scmd,
 static inline void scsi_set_out_resid_by_actual(struct scsi_cmd *scmd,
 						uint32_t transfer_len)
 {
-	uint32_t expected_len = scsi_get_out_length(scmd);
+	uint32_t edtl = scsi_get_out_edtl(scmd);
 	int32_t resid;
 
-	if (transfer_len <= expected_len)
-		resid = expected_len - transfer_len;
+	if (transfer_len <= edtl)
+		resid = edtl - transfer_len;
 	else {
-		resid = -(int32_t)(transfer_len - expected_len);
-		transfer_len = expected_len;
+		resid = -(int32_t)(transfer_len - edtl);
+		transfer_len = edtl;
 	}
 	scsi_set_out_transfer_len(scmd, transfer_len);
 	scsi_set_out_resid(scmd, resid);

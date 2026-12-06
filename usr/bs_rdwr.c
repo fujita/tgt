@@ -69,7 +69,7 @@ static void bs_rdwr_request(struct scsi_cmd *cmd)
 	switch (cmd->scb[0])
 	{
 	case ORWRITE_16:
-		length = scsi_get_out_length(cmd);
+		length = scsi_get_out_edtl(cmd);
 
 		tmpbuf = malloc(length);
 		if (!tmpbuf) {
@@ -99,7 +99,7 @@ static void bs_rdwr_request(struct scsi_cmd *cmd)
 		 * we compare to the existing data, and second the set
 		 * to write if the compare was successful.
 		 */
-		length = scsi_get_out_length(cmd) / 2;
+		length = scsi_get_out_edtl(cmd) / 2;
 		if (length != cmd->tl) {
 			cmd_error_sense(cmd, ILLEGAL_REQUEST,
 					ASC_INVALID_FIELD_IN_CDB);
@@ -172,7 +172,7 @@ static void bs_rdwr_request(struct scsi_cmd *cmd)
 	case WRITE_10:
 	case WRITE_12:
 	case WRITE_16:
-		length = scsi_get_out_length(cmd);
+		length = scsi_get_out_edtl(cmd);
 		write_buf = scsi_get_out_buffer(cmd);
 write:
 		ret = pwrite(fd, write_buf, length,
@@ -245,7 +245,7 @@ write:
 	case READ_10:
 	case READ_12:
 	case READ_16:
-		length = scsi_get_in_length(cmd);
+		length = scsi_get_in_edtl(cmd);
 		ret = pread(fd, scsi_get_in_buffer(cmd), length,
 			      offset);
 
@@ -269,7 +269,7 @@ write:
 	case VERIFY_12:
 	case VERIFY_16:
 verify:
-		length = scsi_get_out_length(cmd);
+		length = scsi_get_out_edtl(cmd);
 
 		tmpbuf = malloc(length);
 		if (!tmpbuf) {
@@ -300,7 +300,7 @@ verify:
 			break;
 		}
 
-		length = scsi_get_out_length(cmd);
+		length = scsi_get_out_edtl(cmd);
 		tmpbuf = scsi_get_out_buffer(cmd);
 
 		if (length < 8)
