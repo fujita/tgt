@@ -462,6 +462,28 @@ class DiskTest(TgtTestCase):
         finally:
             set_thin(4, 0)
 
+    def test_unmap(self):
+        self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                         "--tid", 4, "--lun", 1, "--params",
+                         "thin_provisioning=1")
+        try:
+            s = self.disk(DISK_MP)
+            params = unmap_params((8, 8))
+            res = s.command(unmap(len(params)), data=params)
+            self.assertGood(res)
+            self.assertNoResidual(res)
+            self.assertIsNone(res.sense)
+            # LBPRZ is set, so the unmapped blocks read as zeros.
+            res = s.command(read10(7, 10), read_len=10 * BLOCK)
+            self.assertGood(res)
+            self.assertEqual(res.data[:BLOCK], blocks_of(7, 1))
+            self.assertEqual(res.data[BLOCK:9 * BLOCK], bytes(8 * BLOCK))
+            self.assertEqual(res.data[9 * BLOCK:], blocks_of(16, 1))
+        finally:
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", 4, "--lun", 1, "--params",
+                             "thin_provisioning=0")
+
     def test_reservation(self):
         a = self.disk()
         b = self.disk()

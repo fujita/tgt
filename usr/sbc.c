@@ -216,6 +216,8 @@ static int sbc_unmap(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 	}
 
+	return SAM_STAT_GOOD;
+
 sense:
 	cmd->offset = 0;
 	scsi_set_in_resid_by_actual(cmd, 0);

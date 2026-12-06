@@ -38,6 +38,16 @@ def request_sense(alloc):
     return bytes([0x03, 0, 0, 0, alloc, 0])
 
 
+def unmap(length):
+    return struct.pack(">BB4xBHB", 0x42, 0, 0, length, 0)
+
+
+def unmap_params(*extents):
+    """UNMAP parameter list: a list of (lba, blocks)."""
+    descs = b"".join(struct.pack(">QI4x", lba, n) for lba, n in extents)
+    return struct.pack(">HH4x", 6 + len(descs), len(descs)) + descs
+
+
 def report_luns(alloc):
     return struct.pack(">BBBBBBIBB", 0xa0, 0, 0, 0, 0, 0, alloc, 0, 0)
 

@@ -835,6 +835,52 @@ static void test_thin_provisioning_backing_store(void)
 	CHECK_EQ(lu_lbpme(13, LUN), 0x80);
 }
 
+static void test_unmap(void)
+{
+	uint8_t cdb[10] = {UNMAP}, params[24] = {0}, expect[512], zero[512];
+	struct unit_cmd *cmd;
+	char *image, buf[256];
+	int i;
+
+	image = unit_make_disk_image(64 * 512);
+	snprintf(buf, sizeof(buf), "path=%s,bstype=rdwr", image);
+	REQUIRE(!unit_target_create(14));
+	REQUIRE(!unit_lu_create(14, LUN, TYPE_DISK, buf));
+	REQUIRE(!unit_lu_update(14, LUN, "thin_provisioning=1"));
+	REQUIRE(!unit_nexus_create(14));
+	unit_clear_ua(14, LUN);
+
+	/* Unmap the blocks 8 to 15. */
+	put_unaligned_be16(sizeof(params), &cdb[7]);
+	put_unaligned_be16(22, &params[0]);
+	put_unaligned_be16(16, &params[2]);
+	put_unaligned_be64(8, &params[8]);
+	put_unaligned_be32(8, &params[16]);
+	cmd = unit_cmd_run(14, LUN, cdb, 10, 0, params, sizeof(params));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(out_transfer_len(cmd), sizeof(params));
+	CHECK_EQ(out_resid(cmd), 0);
+	CHECK_EQ(cmd->scmd.sense_len, 0);
+	unit_cmd_free(cmd);
+
+	/* LBPRZ is set, so the unmapped blocks read as zeros. */
+	memset(zero, 0, sizeof(zero));
+	for (i = 7; i <= 16; i++) {
+		uint8_t rcdb[10];
+
+		cdb_rw10(rcdb, READ_10, i, 1);
+		cmd = unit_cmd_run(14, LUN, rcdb, 10, 512, NULL, 0);
+		CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+		unit_lba_pattern(expect, i, 1);
+		CHECK(!memcmp(cmd->in, (i == 7 || i == 16) ? expect : zero,
+			      512));
+		unit_cmd_free(cmd);
+	}
+
+	unit_target_destroy(14);
+	unit_remove_image(image);
+}
+
 static void test_read_capacity_short_edtl(void)
 {
 	uint8_t cdb[10] = {READ_CAPACITY};
@@ -1393,6 +1439,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_read_capacity_short_edtl);
 	UNIT_RUN(test_read_capacity16_short_edtl);
 	UNIT_RUN(test_thin_provisioning_backing_store);
+	UNIT_RUN(test_unmap);
 	UNIT_RUN(test_read);
 	UNIT_RUN(test_read_underflow);
 	UNIT_RUN(test_read_overflow);
