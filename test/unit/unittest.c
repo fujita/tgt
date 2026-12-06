@@ -883,46 +883,54 @@ static void test_unmap(void)
 }
 
 /*
- * A sparse image of size bytes. Only the blocks 64 to 71 and 128 to
- * 135 have data; the rest are holes.
+ * A sparse image of size bytes. Only nr chunks of 8 blocks have data,
+ * at the blocks first, first + step, first + 2 * step, ...; the rest
+ * are holes.
  */
-static char *make_sparse_image(uint64_t size)
+static char *make_sparse_image(uint64_t size, uint64_t first,
+			       uint64_t step, int nr)
 {
 	char *path = strdup("/tmp/tgt-unit-sparse-XXXXXX");
 	uint8_t buf[8 * 512];
-	int fd;
+	uint64_t lba;
+	int fd, i;
 
 	fd = mkstemp(path);
 	if (fd < 0 || ftruncate(fd, size)) {
 		perror("sparse image");
 		exit(1);
 	}
-	unit_lba_pattern(buf, 64, 8);
-	if (pwrite(fd, buf, sizeof(buf), 64 * 512) != sizeof(buf)) {
-		perror("pwrite");
-		exit(1);
-	}
-	unit_lba_pattern(buf, 128, 8);
-	if (pwrite(fd, buf, sizeof(buf), 128 * 512) != sizeof(buf)) {
-		perror("pwrite");
-		exit(1);
+	for (i = 0; i < nr; i++) {
+		lba = first + step * i;
+		unit_lba_pattern(buf, lba, 8);
+		if (pwrite(fd, buf, sizeof(buf), lba * 512) != sizeof(buf)) {
+			perror("pwrite");
+			exit(1);
+		}
 	}
 	close(fd);
 	return path;
 }
 
 /* Check the GET LBA STATUS reply against n (lba, blocks, status). */
+static struct unit_cmd *run_lba_status(int tid, uint64_t lun, uint64_t lba,
+				       uint32_t alloc_len, uint32_t edtl)
+{
+	uint8_t cdb[16] = {SERVICE_ACTION_IN, SAI_GET_LBA_STATUS};
+
+	put_unaligned_be64(lba, &cdb[2]);
+	put_unaligned_be32(alloc_len, &cdb[10]);
+	return unit_cmd_run(tid, lun, cdb, 16, edtl, NULL, 0);
+}
+
 static void check_lba_status(int tid, uint64_t lun, uint64_t lba,
 			     const uint64_t (*expect)[3], int n)
 {
-	uint8_t cdb[16] = {SERVICE_ACTION_IN, SAI_GET_LBA_STATUS};
 	struct unit_cmd *cmd;
 	uint8_t *d;
 	int i;
 
-	put_unaligned_be64(lba, &cdb[2]);
-	put_unaligned_be32(4096, &cdb[10]);
-	cmd = unit_cmd_run(tid, lun, cdb, 16, 4096, NULL, 0);
+	cmd = run_lba_status(tid, lun, lba, 8192, 8192);
 	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
 	CHECK_EQ(transfer_len(cmd), 8 + 16 * n);
 	CHECK_EQ(get_be32(cmd->in), 4 + 16 * n);
@@ -945,10 +953,17 @@ static void test_get_lba_status(void)
 	const uint64_t full[][3] = {{100, nr - 100, 0}};
 	const uint64_t capped[][3] = {{0, 0xffffffff, 0}};
 	const uint64_t tail[][3] = {{huge - 10, 10, 0}};
+	/* NUMBER OF LOGICAL BLOCKS is four bytes: the last hole is split. */
+	const uint64_t split[][3] = {
+		{0, 64, 1}, {64, 8, 0}, {72, 56, 1}, {128, 8, 0},
+		{136, 0xffffffff, 1},
+		{136 + 0xffffffffULL, huge - 136 - 0xffffffffULL, 1},
+	};
 	char *image, *huge_image, buf[256];
+	struct unit_cmd *cmd;
 
-	image = make_sparse_image(nr * 512);
-	huge_image = make_sparse_image(huge * 512);
+	image = make_sparse_image(nr * 512, 64, 64, 2);
+	huge_image = make_sparse_image(huge * 512, 64, 64, 2);
 	REQUIRE(!unit_target_create(15));
 	snprintf(buf, sizeof(buf), "path=%s,bstype=rdwr", image);
 	REQUIRE(!unit_lu_create(15, LUN, TYPE_DISK, buf));
@@ -962,6 +977,30 @@ static void test_get_lba_status(void)
 	REQUIRE(!unit_lu_update(15, LUN, "thin_provisioning=1"));
 	check_lba_status(15, LUN, 0, thin, 5);
 
+	/* An allocation length of 0 is not an error. */
+	cmd = run_lba_status(15, LUN, 0, 0, 64);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 0);
+	unit_cmd_free(cmd);
+
+	/* The header is not changed when the reply is cut. */
+	cmd = run_lba_status(15, LUN, 0, 30, 64);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 30);
+	CHECK_EQ(get_be32(cmd->in), 4 + 16 * 5);
+	unit_cmd_free(cmd);
+
+	/* The allocation length is larger than the EDTL: overflow. */
+	cmd = run_lba_status(15, LUN, 0, 4096, 40);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 40);
+	CHECK_EQ(resid(cmd), 40 - (8 + 16 * 5));
+	unit_cmd_free(cmd);
+
+	REQUIRE(!unit_lu_update(15, LUN + 1, "thin_provisioning=1"));
+	check_lba_status(15, LUN + 1, 0, split, 6);
+	REQUIRE(!unit_lu_update(15, LUN + 1, "thin_provisioning=0"));
+
 	/* Fully provisioned: all LBAs are mapped. */
 	REQUIRE(!unit_lu_update(15, LUN, "thin_provisioning=0"));
 	check_lba_status(15, LUN, 100, full, 1);
@@ -973,6 +1012,39 @@ static void test_get_lba_status(void)
 	unit_target_destroy(15);
 	unit_remove_image(image);
 	unit_remove_image(huge_image);
+}
+
+static void test_get_lba_status_max_descriptors(void)
+{
+	struct unit_cmd *cmd;
+	char *image, buf[256];
+	uint8_t *d;
+	int i;
+
+	/* 8 blocks of data every 16 blocks: 600 extents */
+	image = make_sparse_image(8192 * 512, 0, 16, 300);
+	snprintf(buf, sizeof(buf), "path=%s,bstype=rdwr", image);
+	REQUIRE(!unit_target_create(16));
+	REQUIRE(!unit_lu_create(16, LUN, TYPE_DISK, buf));
+	REQUIRE(!unit_lu_update(16, LUN, "thin_provisioning=1"));
+	REQUIRE(!unit_nexus_create(16));
+	unit_clear_ua(16, LUN);
+
+	/* One reply holds at most 255 descriptors. */
+	cmd = run_lba_status(16, LUN, 0, 8192, 8192);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 8 + 16 * 255);
+	CHECK_EQ(get_be32(cmd->in), 4 + 16 * 255);
+	for (i = 0; i < 255; i++) {
+		d = cmd->in + 8 + 16 * i;
+		CHECK_EQ(get_unaligned_be64(d), 8 * i);
+		CHECK_EQ(get_be32(d + 8), 8);
+		CHECK_EQ(d[12], i & 1);
+	}
+	unit_cmd_free(cmd);
+
+	unit_target_destroy(16);
+	unit_remove_image(image);
 }
 
 static void test_read_capacity_short_edtl(void)
@@ -1535,6 +1607,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_thin_provisioning_backing_store);
 	UNIT_RUN(test_unmap);
 	UNIT_RUN(test_get_lba_status);
+	UNIT_RUN(test_get_lba_status_max_descriptors);
 	UNIT_RUN(test_read);
 	UNIT_RUN(test_read_underflow);
 	UNIT_RUN(test_read_overflow);

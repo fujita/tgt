@@ -20,6 +20,11 @@ DISK_NULL = "iqn.2026-12.org.tgt.test:disk-null"
 DISK_SPARSE = "iqn.2026-12.org.tgt.test:disk-sparse"
 # The blocks with data in the sparse file; the rest are holes.
 SPARSE_DATA = ((64, 8), (128, 8))
+# A thin provisioned disk on a file with more extents (600) than one GET LBA
+# STATUS reply can hold (255 descriptors): 8 blocks of data every 16
+# blocks.
+DISK_FRAG = "iqn.2026-12.org.tgt.test:disk-frag"
+FRAG_DATA = tuple((16 * i, 8) for i in range(300))
 
 BLOCK = 512
 BLOCKS = 8192                   # 4 MiB
@@ -60,16 +65,19 @@ class DiskTest(TgtTestCase):
         tgtd.new_lun(4, 1, img)
         tgtd.new_target(5, DISK_NULL)
         tgtd.new_lun(5, 1, "null", "--bstype", "null")
-        img = tgtd.path("disk6.img")
-        with open(img, "wb") as f:
-            f.truncate(BLOCKS * BLOCK)
-            for lba, n in SPARSE_DATA:
-                f.seek(lba * BLOCK)
-                f.write(blocks_of(lba, n))
-        tgtd.new_target(6, DISK_SPARSE)
-        tgtd.new_lun(6, 1, img)
-        tgtd.tgtadm("--op", "update", "--mode", "logicalunit", "--tid", 6,
-                    "--lun", 1, "--params", "thin_provisioning=1")
+        for tid, name, extents in ((6, DISK_SPARSE, SPARSE_DATA),
+                                   (7, DISK_FRAG, FRAG_DATA)):
+            img = tgtd.path(f"disk{tid}.img")
+            with open(img, "wb") as f:
+                f.truncate(BLOCKS * BLOCK)
+                for lba, n in extents:
+                    f.seek(lba * BLOCK)
+                    f.write(blocks_of(lba, n))
+            tgtd.new_target(tid, name)
+            tgtd.new_lun(tid, 1, img)
+            tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                        "--tid", tid, "--lun", 1, "--params",
+                        "thin_provisioning=1")
 
     def disk(self, target=DISK, **kw):
         """A logged in session, with the power on Unit Attention cleared."""
@@ -98,7 +106,8 @@ class DiskTest(TgtTestCase):
                  if k.startswith(b"TargetName=")]
         self.assertEqual(sorted(names), sorted(
             n.encode() for n in (DISK, DISK_UNSOL, DISK_NOIMM,
-                                 DISK_MP, DISK_NULL, DISK_SPARSE)))
+                                 DISK_MP, DISK_NULL, DISK_SPARSE,
+                                 DISK_FRAG)))
         addr = f"TargetAddress={HOST}:{self.tgtd.port},1".encode()
         self.assertIn(addr, keys)
         self.assertEqual(s.logout(), 0)
@@ -517,6 +526,52 @@ class DiskTest(TgtTestCase):
                 self.assertEqual(struct.unpack_from(">I", res.data)[0],
                                  len(res.data) - 4)
                 self.assertEqual(lba_status_descs(res.data), expect)
+
+    def test_get_lba_status_alloc(self):
+        s = self.disk(DISK_SPARSE)
+        full = s.command(get_lba_status(0, 4096), read_len=4096).data
+        self.assertEqual(len(full), 8 + 16 * 5)
+        # An allocation length of 0 is not an error.
+        res = s.command(get_lba_status(0, 0), read_len=64)
+        self.assertGood(res)
+        self.assertEqual(res.data, b"")
+        self.assertUnderflow(res, 64)
+        # Shorter than the header.
+        res = s.command(get_lba_status(0, 2), read_len=64)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:2])
+        # In the middle of a descriptor. The header is not changed.
+        res = s.command(get_lba_status(0, 30), read_len=64)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:30])
+        # The allocation length is larger than the EDTL: overflow.
+        res = s.command(get_lba_status(0, 4096), read_len=40)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:40])
+        self.assertOverflow(res, len(full) - 40)
+
+    def test_get_lba_status_max_descriptors(self):
+        s = self.disk(DISK_FRAG)
+        lba = 0
+        descs = []
+        while lba < BLOCKS:
+            res = s.command(get_lba_status(lba, 8192), read_len=8192)
+            self.assertGood(res)
+            d = lba_status_descs(res.data)
+            # One reply holds at most 255 descriptors.
+            self.assertLessEqual(len(d), 255)
+            self.assertEqual(struct.unpack_from(">I", res.data)[0],
+                             4 + 16 * len(d))
+            self.assertEqual(d[0][0], lba)
+            descs += d
+            lba = d[-1][0] + d[-1][1]
+        self.assertEqual(len(descs), 2 * len(FRAG_DATA))
+        expect = []
+        for lba, n in FRAG_DATA:
+            expect += [(lba, n, 0), (lba + n, 8, 1)]
+        last = FRAG_DATA[-1][0] + 8
+        expect[-1] = (last, BLOCKS - last, 1)
+        self.assertEqual(descs, expect)
 
     def test_get_lba_status_not_thin(self):
         def check(s, lba):

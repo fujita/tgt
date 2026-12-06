@@ -48,23 +48,6 @@
 
 static unsigned int blk_shift = DEFAULT_BLK_SHIFT;
 
-static off_t find_next_data(struct scsi_lu *dev, off_t offset)
-{
-#ifdef SEEK_DATA
-	return lseek(dev->fd, offset, SEEK_DATA);
-#else
-	return offset;
-#endif
-}
-static off_t find_next_hole(struct scsi_lu *dev, off_t offset)
-{
-#ifdef SEEK_HOLE
-	return lseek(dev->fd, offset, SEEK_HOLE);
-#else
-	return dev->size;
-#endif
-}
-
 static int sbc_mode_page_update(struct scsi_cmd *cmd, uint8_t *data, int *changed)
 {
 	uint8_t pcode = data[0] & 0x3f;
@@ -551,11 +534,7 @@ static int sbc_readcapacity16(int host_no, struct scsi_cmd *cmd)
 
 static int sbc_getlbastatus(int host_no, struct scsi_cmd *cmd)
 {
-	uint64_t offset, lba, nr_blocks;
-	uint32_t alloc_len, avail_len, actual_len, remain_len;
-	unsigned char *buf;
-	uint8_t data[16];
-	int mapped;
+	uint64_t lba, nr_blocks;
 	uint16_t asc;
 	unsigned char key;
 
@@ -572,20 +551,13 @@ static int sbc_getlbastatus(int host_no, struct scsi_cmd *cmd)
 		asc = ASC_LBA_OUT_OF_RANGE;
 		goto sense;
 	}
-	offset = lba << cmd->dev->blk_shift;
-
-	alloc_len = get_unaligned_be32(&cmd->scb[10]);
-	if (alloc_len < 4 || scsi_get_in_edtl(cmd) < alloc_len) {
-		key = ILLEGAL_REQUEST;
-		asc = ASC_INVALID_FIELD_IN_CDB;
-		goto sense;
-	}
 
 	if (!cmd->dev->attrs.thinprovisioning) {
 		/*
 		 * The logical unit is fully provisioned, so all LBAs are
 		 * mapped. Return one descriptor for the rest of the medium.
 		 */
+		uint32_t alloc_len = get_unaligned_be32(&cmd->scb[10]);
 		uint8_t rsp[24] = {0};
 
 		put_unaligned_be32(sizeof(rsp) - 4, &rsp[0]);
@@ -597,46 +569,13 @@ static int sbc_getlbastatus(int host_no, struct scsi_cmd *cmd)
 		return SAM_STAT_GOOD;
 	}
 
-	avail_len = 0;
-	remain_len = alloc_len;
-	buf = scsi_get_in_buffer(cmd);
-	memset(data, 0, 16);
-	/* Copy zeros now - Parameter Data Length to be set later */
-	actual_len = spc_memcpy(&buf[0], &remain_len, data, 8);
-	avail_len += 8;
-
-	mapped = 1;
-	do {
-		off_t next_offset;
-		uint64_t start_lba;
-		uint32_t num_blocks;
-
-		next_offset = (!mapped) ? find_next_data(cmd->dev, offset) :
-					  find_next_hole(cmd->dev, offset);
-		if (next_offset == offset) {
-			mapped = 1 - mapped;
-			continue;
-		}
-		if (next_offset > cmd->dev->size)
-			next_offset = cmd->dev->size;
-
-		start_lba = offset >> cmd->dev->blk_shift;
-		num_blocks = (next_offset - offset) >> cmd->dev->blk_shift;
-		put_unaligned_be64(start_lba, &data[0]);
-		put_unaligned_be32(num_blocks, &data[8]);
-		data[12] = (!mapped) ? 1 : 0; /* 0:mapped 1:deallocated */
-
-		actual_len += spc_memcpy(&buf[avail_len], &remain_len,
-					 data, 16);
-		avail_len += 16;
-
-		mapped = 1 - mapped;
-		offset = next_offset;
-	} while (offset < cmd->dev->size);
-
-	put_unaligned_be32(avail_len - 4, &buf[0]); /* Parameter Data Len */
-
-	scsi_set_in_resid_by_actual(cmd, actual_len);
+	/* Thin provisioned: the backing store reports the mapping. */
+	cmd->offset = lba << cmd->dev->blk_shift;
+	if (cmd->dev->bst->bs_cmd_submit(cmd)) {
+		key = HARDWARE_ERROR;
+		asc = ASC_INTERNAL_TGT_FAILURE;
+		goto sense;
+	}
 	return SAM_STAT_GOOD;
 
 sense:

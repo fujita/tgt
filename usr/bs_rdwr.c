@@ -49,6 +49,67 @@ static void cmd_error_sense(struct scsi_cmd *cmd, uint8_t key, uint16_t asc)
 
 #define set_medium_error(cmd) cmd_error_sense(cmd, MEDIUM_ERROR, ASC_READ_ERROR)
 
+/* The maximum number of LBA status descriptors in one reply */
+#define LBA_STATUS_MAX_DESCS	255
+
+/*
+ * GET LBA STATUS on a thin provisioned logical unit. A hole in the file
+ * is deallocated, the rest is mapped. cmd->offset is the byte offset of
+ * the STARTING LOGICAL BLOCK ADDRESS, which sbc already checked.
+ */
+static void bs_rdwr_get_lba_status(struct scsi_cmd *cmd)
+{
+	struct scsi_lu *lu = cmd->dev;
+	uint8_t buf[8 + 16 * LBA_STATUS_MAX_DESCS];
+	uint32_t alloc_len = get_unaligned_be32(&cmd->scb[10]);
+	off_t offset = cmd->offset, end;
+	uint64_t lba, blocks;
+	uint32_t len;
+	uint8_t *desc;
+	int n = 0, dealloc;
+
+	memset(buf, 0, sizeof(buf));
+	while (offset < lu->size && n < LBA_STATUS_MAX_DESCS) {
+		/* Find the extent [offset, end) */
+		dealloc = 0;
+		end = lseek(lu->fd, offset, SEEK_HOLE);
+		if (end == offset) {
+			/* offset is in a hole */
+			dealloc = 1;
+			end = lseek(lu->fd, offset, SEEK_DATA);
+			if (end < 0 && errno == ENXIO)
+				/* The hole goes to the end of the file */
+				end = lu->size;
+		}
+		if (end < 0) {
+			/* Report the rest as mapped or unknown (0h) */
+			dealloc = 0;
+			end = lu->size;
+		}
+		if (end > lu->size)
+			end = lu->size;
+
+		/* NUMBER OF LOGICAL BLOCKS is four bytes: split the extent */
+		lba = offset >> lu->blk_shift;
+		blocks = (end - offset) >> lu->blk_shift;
+		do {
+			len = min_t(uint64_t, blocks, 0xffffffff);
+			desc = &buf[8 + 16 * n];
+			put_unaligned_be64(lba, &desc[0]);
+			put_unaligned_be32(len, &desc[8]);
+			desc[12] = dealloc;
+			lba += len;
+			blocks -= len;
+			n++;
+		} while (blocks && n < LBA_STATUS_MAX_DESCS);
+
+		offset = end;
+	}
+
+	put_unaligned_be32(4 + 16 * n, &buf[0]);
+	scsi_set_in_data(cmd, buf, min_t(uint32_t, alloc_len, 8 + 16 * n));
+}
+
 static void bs_rdwr_request(struct scsi_cmd *cmd)
 {
 	int ret = 0;
@@ -292,6 +353,10 @@ verify:
 				      POSIX_FADV_NOREUSE);
 
 		free(tmpbuf);
+		break;
+	case SERVICE_ACTION_IN:
+		if ((cmd->scb[1] & 0x1f) == SAI_GET_LBA_STATUS)
+			bs_rdwr_get_lba_status(cmd);
 		break;
 	case UNMAP:
 		if (!cmd->dev->attrs.thinprovisioning) {
