@@ -168,7 +168,7 @@ _tgtadm() {
             COMPREPLY=( $(compgen -W "direct sync" -- "${cur}") )
             return 0;;
         --device-type|-Y)
-            COMPREPLY=( $(compgen -W "disk tape cd changer osd ssc pt" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "disk tape cd changer ssc pt" -- "${cur}") )
             return 0;;
         --targetname|-T)
             _tgt_targets

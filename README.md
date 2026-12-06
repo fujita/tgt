@@ -28,8 +28,6 @@ Tgt can emulate the following SCSI device types:
   operational DVD jukebox.
 - SSC: a virtual tape device (aka VTL) that can use a file to store
   the content.
-- OSD: a virtual object-based storage device that can use a file to
-  store the content (in progress).
 
 
 ## License
