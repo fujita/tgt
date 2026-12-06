@@ -374,8 +374,9 @@ int spc_report_luns(int host_no, struct scsi_cmd *cmd)
 {
 	struct scsi_lu *lu;
 	struct list_head *dev_list = &cmd->c_target->device_list;
-	uint32_t alloc_len, avail_len, remain_len, actual_len;
-	uint64_t lun, *data, *plun;
+	uint32_t alloc_len, avail_len;
+	uint64_t lun;
+	uint8_t *data, *p;
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_INVALID_FIELD_IN_CDB;
 	uint8_t *scb = cmd->scb;
@@ -384,31 +385,32 @@ int spc_report_luns(int host_no, struct scsi_cmd *cmd)
 	if (alloc_len < 16)
 		goto sense;
 
-	if (scsi_get_in_edtl(cmd) < alloc_len)
-		goto sense;
-
-	data = scsi_get_in_buffer(cmd);
-	plun = data + 1;
-	remain_len = alloc_len - 8;
-	actual_len = 8;
-	avail_len = 0; /* accumulate LUN list length */
-
-	list_for_each_entry(lu, dev_list, device_siblings) {
-		if (remain_len) {
-			lun = lu->lun;
-			lun = ((lun > 0xff) ? (0x1 << 30) : 0) |
-			      ((0x3fff & lun) << 16);
-			lun = __cpu_to_be64(lun << 32);
-		}
-		actual_len += spc_memcpy((uint8_t *)plun, &remain_len,
-					 (uint8_t *)&lun, 8);
+	/* The 8-byte header and 8 bytes for each LUN */
+	avail_len = 8;
+	list_for_each_entry(lu, dev_list, device_siblings)
 		avail_len += 8;
-		plun++;
+
+	data = zalloc(avail_len);
+	if (!data) {
+		key = HARDWARE_ERROR;
+		asc = ASC_INTERNAL_TGT_FAILURE;
+		goto sense;
 	}
 
-	*data = 0;
-	*((uint32_t *) data) = __cpu_to_be32(avail_len);
-	scsi_set_in_resid_by_actual(cmd, actual_len);
+	/* LUN LIST LENGTH */
+	put_unaligned_be32(avail_len - 8, data);
+
+	p = data + 8;
+	list_for_each_entry(lu, dev_list, device_siblings) {
+		lun = lu->lun;
+		lun = ((lun > 0xff) ? (0x1 << 30) : 0) |
+		      ((0x3fff & lun) << 16);
+		put_unaligned_be64(lun << 32, p);
+		p += 8;
+	}
+
+	scsi_set_in_data(cmd, data, min_t(uint32_t, alloc_len, avail_len));
+	free(data);
 
 	return SAM_STAT_GOOD;
 sense:

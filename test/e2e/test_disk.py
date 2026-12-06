@@ -190,6 +190,33 @@ class DiskTest(TgtTestCase):
                                 initiator.encode_lun(1)])
         self.assertUnderflow(res, 4096 - len(res.data))
 
+    def test_report_luns_short_edtl(self):
+        # The allocation length (4096) is larger than the EDTL.
+        s = self.disk()
+        full = s.command(report_luns(4096), lun=0, read_len=4096).data
+        self.assertEqual(len(full), 24)           # LUN 0 and LUN 1
+        # The reply does not fit in the EDTL: overflow.
+        res = s.command(report_luns(4096), lun=0, read_len=16)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:16])
+        self.assertOverflow(res, 8)
+        # The reply fits in the EDTL exactly.
+        res = s.command(report_luns(4096), lun=0, read_len=24)
+        self.assertGood(res)
+        self.assertEqual(res.data, full)
+        self.assertNoResidual(res)
+        # The reply is shorter than the EDTL: underflow.
+        res = s.command(report_luns(4096), lun=0, read_len=38)
+        self.assertGood(res)
+        self.assertEqual(res.data, full)
+        self.assertUnderflow(res, 14)
+        # The allocation length has room for one of the two LUNs. The
+        # LUN list length still says 16.
+        res = s.command(report_luns(16), lun=0, read_len=4096)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:16])
+        self.assertUnderflow(res, 4096 - 16)
+
     def test_request_sense(self):
         s = self.disk()
         res = s.command(request_sense(252), read_len=252)

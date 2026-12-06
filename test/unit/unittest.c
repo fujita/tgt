@@ -288,6 +288,49 @@ static void test_report_luns(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_report_luns_short_edtl(void)
+{
+	uint8_t cdb[12] = {REPORT_LUNS};
+	struct unit_cmd *cmd;
+
+	/*
+	 * The allocation length is larger than the EDTL. The 24 bytes of
+	 * the reply (LUN 0 and LUN 1) do not fit in the EDTL: overflow.
+	 */
+	put_be32(cdb + 6, 4096);
+	cmd = unit_cmd_run(DISK_TID, 0, cdb, 12, 16, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 16);
+	CHECK_EQ(resid(cmd), -8);
+	/* The LUN list length is not truncated. */
+	CHECK_EQ(get_be32(cmd->in), 16);
+	unit_cmd_free(cmd);
+
+	/* The reply fits in the EDTL exactly. */
+	cmd = unit_cmd_run(DISK_TID, 0, cdb, 12, 24, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 24);
+	CHECK_EQ(resid(cmd), 0);
+	CHECK_EQ(cmd->in[17], LUN);
+	unit_cmd_free(cmd);
+
+	/* The reply is shorter than the EDTL: underflow. */
+	cmd = unit_cmd_run(DISK_TID, 0, cdb, 12, 38, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 24);
+	CHECK_EQ(resid(cmd), 14);
+	unit_cmd_free(cmd);
+
+	/* The allocation length has room for one of the two LUNs. */
+	put_be32(cdb + 6, 16);
+	cmd = unit_cmd_run(DISK_TID, 0, cdb, 12, 4096, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 16);
+	CHECK_EQ(resid(cmd), 4096 - 16);
+	CHECK_EQ(get_be32(cmd->in), 16);
+	unit_cmd_free(cmd);
+}
+
 static void test_request_sense(void)
 {
 	uint8_t cdb[6] = {REQUEST_SENSE, 0, 0, 0, 252, 0};
@@ -915,6 +958,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_inquiry_short_edtl);
 	UNIT_RUN(test_inquiry_vpd);
 	UNIT_RUN(test_report_luns);
+	UNIT_RUN(test_report_luns_short_edtl);
 	UNIT_RUN(test_request_sense);
 	UNIT_RUN(test_request_sense_short_edtl);
 	UNIT_RUN(test_mode_sense);
