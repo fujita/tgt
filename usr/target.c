@@ -401,7 +401,8 @@ static void tgt_cmd_queue_init(struct tgt_cmd_queue *q)
 tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 				  char *path)
 {
-	int dev_fd;
+	/* Some backing stores (e.g. null) do not set the fd. */
+	int dev_fd = -1;
 	uint64_t size;
 	int err;
 
