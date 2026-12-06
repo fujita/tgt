@@ -42,6 +42,16 @@ static int32_t resid(struct unit_cmd *cmd)
 	return scsi_get_in_resid(&cmd->scmd);
 }
 
+static uint32_t out_transfer_len(struct unit_cmd *cmd)
+{
+	return scsi_get_out_transfer_len(&cmd->scmd);
+}
+
+static int32_t out_resid(struct unit_cmd *cmd)
+{
+	return scsi_get_out_resid(&cmd->scmd);
+}
+
 /*
  * Return 1 if the bytes [from, transfer length) of the reply are zero,
  * that is, the reply does not send data left in the buffer from before.
@@ -344,6 +354,34 @@ static void test_write_read_back(void)
 	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
 	CHECK_EQ(transfer_len(cmd), sizeof(data));
 	CHECK(!memcmp(cmd->in, data, sizeof(data)));
+	unit_cmd_free(cmd);
+}
+
+static void test_write_underflow(void)
+{
+	uint8_t cdb[10], data[2 * 512], expect[512];
+	struct unit_cmd *cmd;
+	uint32_t lba = WRITE_LBA + 16;
+	int i;
+
+	for (i = 0; i < sizeof(data); i++)
+		data[i] = i * 5 + 1;
+
+	/* EDTL larger than the CDB transfer length. */
+	cdb_rw10(cdb, WRITE_10, lba, 1);
+	cmd = run_write(DISK_TID, cdb, 10, data, sizeof(data));
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(out_transfer_len(cmd), 512);
+	CHECK_EQ(out_resid(cmd), 512);
+	unit_cmd_free(cmd);
+
+	/* Only the block in the CDB is written. */
+	cdb_rw10(cdb, READ_10, lba, 2);
+	cmd = run_read(DISK_TID, cdb, 10, 2 * 512);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK(!memcmp(cmd->in, data, 512));
+	unit_lba_pattern(expect, lba + 1, 1);
+	CHECK(!memcmp(cmd->in + 512, expect, 512));
 	unit_cmd_free(cmd);
 }
 
@@ -710,6 +748,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_read_out_of_range);
 	UNIT_RUN(test_read_unit_attention);
 	UNIT_RUN(test_write_read_back);
+	UNIT_RUN(test_write_underflow);
 	UNIT_RUN(test_synchronize_cache);
 
 	UNIT_RUN(test_tape_read_block_limits);

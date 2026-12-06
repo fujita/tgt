@@ -57,8 +57,7 @@ class TapeTest(TgtTestCase):
         res = s.command(read_block_limits(), read_len=4)
         self.assertGood(res)
         self.assertEqual(len(res.data), 4)
-        self.assertTrue(res.overflow)
-        self.assertEqual(res.residual, 2)
+        self.assertOverflow(res, 2)
 
         # no read buffer at all
         self.assertGood(s.command(read_block_limits()))
@@ -89,7 +88,7 @@ class TapeTest(TgtTestCase):
         res = s.command(mode_sense6(0x3f, 255), read_len=255)
         self.assertGood(res)
         self.assertEqual(res.data[0] + 1, len(res.data))
-        self.assertEqual(res.residual, 255 - len(res.data))
+        self.assertUnderflow(res, 255 - len(res.data))
 
     def test_variable_write_read(self):
         s = self.tape()
@@ -117,8 +116,7 @@ class TapeTest(TgtTestCase):
         self.assertEqual(res.sense.key, NO_SENSE)
         self.assertEqual(res.sense.information, 800)
         self.assertEqual(res.data, block(1200, b"B"))
-        self.assertTrue(res.underflow)
-        self.assertEqual(res.residual, 800)
+        self.assertUnderflow(res, 800)
 
     def test_filemark(self):
         s = self.tape()

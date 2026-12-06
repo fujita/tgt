@@ -54,7 +54,10 @@ int unit_lu_create(int tid, uint64_t lun, int dev_type, const char *params);
  *
  * in_len is the size of the read buffer (the Expected Data Transfer
  * Length); the buffer starts filled with UNIT_STALE_BYTE. out is the
- * data of a write. The caller frees the result with unit_cmd_free().
+ * data of a write, and out_len is its EDTL. When the command
+ * completes, it checks that the transfer length and the residual of
+ * each direction agree with the EDTL. The caller frees the result with
+ * unit_cmd_free().
  */
 struct unit_cmd *unit_cmd_run(int tid, uint64_t lun, const uint8_t *cdb,
 			      int cdb_len, uint32_t in_len,

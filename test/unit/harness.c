@@ -21,6 +21,7 @@
 #include "tgtd.h"
 #include "driver.h"
 #include "scsi.h"
+#include "unit.h"
 #include "harness.h"
 
 #define UNIT_TIMEOUT_MS	10000
@@ -97,6 +98,32 @@ int unit_lu_create(int tid, uint64_t lun, int dev_type, const char *params)
 	return err;
 }
 
+/*
+ * Check that the transfer length and the residual of one direction
+ * agree with the Expected Data Transfer Length. Use the EDTL that the
+ * harness set, not the one in struct scsi_cmd: sbc_rw() changes the
+ * out EDTL of some WRITE commands.
+ */
+static void check_lengths(struct unit_cmd *cmd, const char *dir,
+			  uint32_t edtl, uint32_t transfer_len, int32_t resid)
+{
+	int ok;
+
+	if (transfer_len > edtl)
+		ok = 0;
+	else if (resid >= 0)
+		ok = (uint32_t)resid <= edtl && transfer_len == edtl - resid;
+	else
+		ok = transfer_len == edtl;
+
+	if (!ok) {
+		printf("# command %02x: %s transfer length %u and residual %d "
+		       "do not match EDTL %u\n", cmd->cdb[0], dir,
+		       transfer_len, resid, edtl);
+		unit_failed = 1;
+	}
+}
+
 struct unit_cmd *unit_cmd_run(int tid, uint64_t lun, const uint8_t *cdb,
 			      int cdb_len, uint32_t in_len,
 			      const void *out, uint32_t out_len)
@@ -155,6 +182,12 @@ struct unit_cmd *unit_cmd_run(int tid, uint64_t lun, const uint8_t *cdb,
 		fprintf(stderr, "command %x did not complete\n", cdb[0]);
 		exit(1);
 	}
+
+	check_lengths(cmd, "in", cmd->in_len, scsi_get_in_transfer_len(scmd),
+		      scsi_get_in_resid(scmd));
+	check_lengths(cmd, "out", cmd->out_len,
+		      scsi_get_out_transfer_len(scmd),
+		      scsi_get_out_resid(scmd));
 	return cmd;
 }
 

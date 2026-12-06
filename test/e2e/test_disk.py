@@ -129,8 +129,7 @@ class DiskTest(TgtTestCase):
         self.assertEqual(data[4] + 5, len(data))
         self.assertEqual(data[8:16], b"IET     ")
         self.assertEqual(data[16:32], b"VIRTUAL-DISK    ")
-        self.assertTrue(res.underflow)
-        self.assertEqual(res.residual, 96 - len(data))
+        self.assertUnderflow(res, 96 - len(data))
 
     def test_inquiry_short_allocation_length(self):
         s = self.disk()
@@ -142,8 +141,7 @@ class DiskTest(TgtTestCase):
         res = s.command(inquiry(8), read_len=96)
         self.assertGood(res)
         self.assertEqual(len(res.data), 8)
-        self.assertTrue(res.underflow)
-        self.assertEqual(res.residual, 88)
+        self.assertUnderflow(res, 88)
 
     def test_inquiry_vpd(self):
         s = self.disk()
@@ -158,7 +156,7 @@ class DiskTest(TgtTestCase):
             self.assertEqual(res.data[1], page)
             plen = struct.unpack_from(">H", res.data, 2)[0]
             self.assertEqual(plen + 4, len(res.data))
-            self.assertEqual(res.residual, 255 - len(res.data))
+            self.assertUnderflow(res, 255 - len(res.data))
 
     def test_report_luns(self):
         s = self.disk()
@@ -169,7 +167,7 @@ class DiskTest(TgtTestCase):
         luns = [res.data[i:i + 8] for i in range(8, len(res.data), 8)]
         self.assertEqual(luns, [initiator.encode_lun(0),
                                 initiator.encode_lun(1)])
-        self.assertEqual(res.residual, 4096 - len(res.data))
+        self.assertUnderflow(res, 4096 - len(res.data))
 
     def test_request_sense(self):
         s = self.disk()
@@ -178,7 +176,7 @@ class DiskTest(TgtTestCase):
         self.assertEqual(len(res.data), 18)
         self.assertEqual(res.data[0], 0x70)
         self.assertEqual(res.data[2] & 0x0f, NO_SENSE)
-        self.assertEqual(res.residual, 252 - 18)
+        self.assertUnderflow(res, 252 - 18)
 
     def test_mode_sense(self):
         s = self.disk()
@@ -186,13 +184,13 @@ class DiskTest(TgtTestCase):
         self.assertGood(res)
         self.assertEqual(res.data[0] + 1, len(res.data))
         self.assertEqual(res.data[3], 8)          # one block descriptor
-        self.assertEqual(res.residual, 255 - len(res.data))
+        self.assertUnderflow(res, 255 - len(res.data))
 
         res = s.command(mode_sense10(0x3f, 4096), read_len=4096)
         self.assertGood(res)
         self.assertEqual(struct.unpack_from(">H", res.data)[0] + 2,
                          len(res.data))
-        self.assertEqual(res.residual, 4096 - len(res.data))
+        self.assertUnderflow(res, 4096 - len(res.data))
 
         res = s.command(mode_sense6(0x3f, 4), read_len=4)
         self.assertGood(res)
@@ -252,8 +250,7 @@ class DiskTest(TgtTestCase):
         res = s.command(read10(10, 2), read_len=8 * BLOCK)
         self.assertGood(res)
         self.assertEqual(res.data, blocks_of(10, 2))
-        self.assertTrue(res.underflow)
-        self.assertEqual(res.residual, 6 * BLOCK)
+        self.assertUnderflow(res, 6 * BLOCK)
 
     def test_read_overflow(self):
         # EDTL smaller than the CDB transfer length.
@@ -261,8 +258,7 @@ class DiskTest(TgtTestCase):
         res = s.command(read10(10, 2), read_len=BLOCK)
         self.assertGood(res)
         self.assertEqual(res.data, block_of(10))
-        self.assertTrue(res.overflow)
-        self.assertEqual(res.residual, BLOCK)
+        self.assertOverflow(res, BLOCK)
 
     def test_read_out_of_range(self):
         s = self.disk()
@@ -321,6 +317,19 @@ class DiskTest(TgtTestCase):
 
     def test_large_write_no_immediate_data(self):
         self._large_write(DISK_NOIMM, WRITE_AREA + 2000, 12)
+
+    def test_write_underflow(self):
+        # EDTL larger than the CDB transfer length: only the block in
+        # the CDB is written.
+        s = self.disk()
+        lba = WRITE_AREA + 3000
+        data = payload(2, 14)
+        res = s.command(write10(lba, 1), data=data)
+        self.assertGood(res)
+        self.assertUnderflow(res, BLOCK)
+        res = s.command(read10(lba, 2), read_len=2 * BLOCK)
+        self.assertGood(res)
+        self.assertEqual(res.data, data[:BLOCK] + block_of(lba + 1))
 
     def test_write_out_of_range(self):
         s = self.disk()

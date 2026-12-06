@@ -183,3 +183,13 @@ class TgtTestCase(unittest.TestCase):
 
     def assertNoResidual(self, res):
         self.assertFalse(res.flags & 0x06, res)
+
+    def assertUnderflow(self, res, residual):
+        self.assertTrue(res.underflow, res)
+        self.assertFalse(res.overflow, res)
+        self.assertEqual(res.residual, residual, res)
+
+    def assertOverflow(self, res, residual):
+        self.assertTrue(res.overflow, res)
+        self.assertFalse(res.underflow, res)
+        self.assertEqual(res.residual, residual, res)

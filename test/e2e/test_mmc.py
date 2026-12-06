@@ -69,8 +69,7 @@ class MmcTest(TgtTestCase):
         # The lead-out starts after the last block.
         self.assertEqual(res.data[14], 0xaa)
         self.assertEqual(struct.unpack_from(">I", res.data, 16)[0], BLOCKS)
-        self.assertTrue(res.underflow)
-        self.assertEqual(res.residual, 1024 - 20)
+        self.assertUnderflow(res, 1024 - 20)
 
     def test_read_toc_session_info(self):
         s = self.cd()
@@ -83,7 +82,7 @@ class MmcTest(TgtTestCase):
         self.assertEqual(len(res.data), 12)
         self.assertEqual(res.data[2:4], b"\x01\x01")
         self.assertEqual(res.data[6], 1)
-        self.assertEqual(res.residual, 1024 - 12)
+        self.assertUnderflow(res, 1024 - 12)
 
     def test_get_configuration(self):
         s = self.cd()
