@@ -1729,11 +1729,40 @@ int spc_access_check(struct scsi_cmd *cmd)
 	return conflict;
 }
 
+/* Return the ASC and ASCQ of the sense data in the sense buffer. */
+static uint16_t sense_buffer_asc(struct scsi_cmd *cmd)
+{
+	uint8_t *p = cmd->sense_buffer;
+
+	if ((p[0] & 0x7f) == 0x72)
+		return p[2] << 8 | p[3];
+	return p[12] << 8 | p[13];
+}
+
 int spc_request_sense(int host_no, struct scsi_cmd *cmd)
 {
 	uint32_t alloc_len = cmd->scb[4];
+	struct it_nexus_lu_info *itn_lu;
 
-	sense_data_build(cmd, NO_SENSE, NO_ADDITIONAL_SENSE);
+	/*
+	 * Return a pending Unit Attention as parameter data with GOOD
+	 * status, and clear it (SAM-4 5.14 e) B), SPC-4 6.39). If there is
+	 * none, return NO SENSE.
+	 */
+	if (!ua_sense_del(cmd, 1)) {
+		/*
+		 * SAM-4 5.14 e) B): clear REPORTED LUNS DATA HAS CHANGED in
+		 * all the LUs of the I_T nexus too.
+		 */
+		if (sense_buffer_asc(cmd) == ASC_REPORTED_LUNS_DATA_HAS_CHANGED)
+			list_for_each_entry(itn_lu,
+					    &cmd->it_nexus->itn_itl_info_list,
+					    itn_itl_info_siblings)
+				ua_sense_clear(itn_lu,
+					ASC_REPORTED_LUNS_DATA_HAS_CHANGED);
+	} else {
+		sense_data_build(cmd, NO_SENSE, NO_ADDITIONAL_SENSE);
+	}
 
 	scsi_set_in_data(cmd, cmd->sense_buffer,
 			 min_t(uint32_t, alloc_len, cmd->sense_len));

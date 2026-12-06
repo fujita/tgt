@@ -551,6 +551,63 @@ static void test_request_sense(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_request_sense_ua(void)
+{
+	uint8_t cdb[6] = {REQUEST_SENSE, 0, 0, 0, 252, 0};
+	uint8_t tur[6] = {TEST_UNIT_READY};
+	struct unit_cmd *cmd;
+	char params[256];
+
+	snprintf(params, sizeof(params), "path=%s,bstype=rdwr", disk_image);
+	REQUIRE(!unit_target_create(12));
+	REQUIRE(!unit_lu_create(12, LUN, TYPE_DISK, params));
+	REQUIRE(!unit_nexus_create(12));
+
+	/*
+	 * REQUEST SENSE returns the power on Unit Attention as parameter
+	 * data with GOOD status, and clears it.
+	 */
+	cmd = unit_cmd_run(12, LUN, cdb, 6, 252, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 18);
+	CHECK_EQ(cmd->in[2] & 0x0f, UNIT_ATTENTION);
+	CHECK_EQ(cmd->in[12], 0x29);
+	unit_cmd_free(cmd);
+
+	cmd = unit_cmd_run(12, LUN, cdb, 6, 252, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(cmd->in[2] & 0x0f, NO_SENSE);
+	unit_cmd_free(cmd);
+
+	cmd = unit_cmd_run(12, LUN, tur, 6, 0, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+
+	/* Clear the power on Unit Attention of LUN 0. */
+	cmd = unit_cmd_run(12, 0, cdb, 6, 252, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(cmd->in[2] & 0x0f, UNIT_ATTENTION);
+	unit_cmd_free(cmd);
+
+	/*
+	 * A new LU gives REPORTED LUNS DATA HAS CHANGED to all LUs of the
+	 * I_T nexus. REQUEST SENSE to one LU clears it in all of them.
+	 */
+	REQUIRE(!unit_lu_create(12, LUN + 1, TYPE_DISK, params));
+	cmd = unit_cmd_run(12, LUN, cdb, 6, 252, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(cmd->in[2] & 0x0f, UNIT_ATTENTION);
+	CHECK_EQ(cmd->in[12], 0x3f);
+	CHECK_EQ(cmd->in[13], 0x0e);
+	unit_cmd_free(cmd);
+
+	cmd = unit_cmd_run(12, 0, tur, 6, 0, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	unit_cmd_free(cmd);
+
+	unit_target_destroy(12);
+}
+
 static void test_request_sense_short_edtl(void)
 {
 	uint8_t cdb[6] = {REQUEST_SENSE, 0, 0, 0, 252, 0};
@@ -1236,6 +1293,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_pr_in_short_edtl);
 	UNIT_RUN(test_request_sense);
 	UNIT_RUN(test_request_sense_short_edtl);
+	UNIT_RUN(test_request_sense_ua);
 	UNIT_RUN(test_mode_sense);
 	UNIT_RUN(test_mode_sense_short_edtl);
 	UNIT_RUN(test_mode_page_limit);

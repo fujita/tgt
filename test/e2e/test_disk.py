@@ -330,6 +330,20 @@ class DiskTest(TgtTestCase):
         self.assertEqual(res.data[2] & 0x0f, NO_SENSE)
         self.assertUnderflow(res, 252 - 18)
 
+    def test_request_sense_ua(self):
+        # REQUEST SENSE returns the power on Unit Attention as parameter
+        # data with GOOD status, and clears it.
+        s = self.session(DISK)
+        res = s.command(request_sense(252), read_len=252)
+        self.assertGood(res)
+        self.assertEqual(len(res.data), 18)
+        self.assertEqual(res.data[2] & 0x0f, UNIT_ATTENTION)
+        self.assertEqual(res.data[12], ASC_POWER_ON_RESET)
+        res = s.command(request_sense(252), read_len=252)
+        self.assertGood(res)
+        self.assertEqual(res.data[2] & 0x0f, NO_SENSE)
+        self.assertGood(s.command(tur()))
+
     def test_request_sense_short_edtl(self):
         # The allocation length (252) is larger than the EDTL.
         s = self.disk()

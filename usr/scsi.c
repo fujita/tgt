@@ -558,9 +558,7 @@ int scsi_cmd_perform(int host_no, struct scsi_cmd *cmd)
 				       ASC_REPORTED_LUNS_DATA_HAS_CHANGED);
 		break;
 	case REQUEST_SENSE:
-		ret = ua_sense_del(cmd, 0);
-		if (!ret)
-			return SAM_STAT_CHECK_CONDITION;
+		/* spc_request_sense() returns a Unit Attention as data. */
 		break;
 	default:
 		/* FIXME: use UA_INTLCK_CTRL field. */
