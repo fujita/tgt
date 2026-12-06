@@ -12,6 +12,7 @@
  * License.
  */
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -881,6 +882,99 @@ static void test_unmap(void)
 	unit_remove_image(image);
 }
 
+/*
+ * A sparse image of size bytes. Only the blocks 64 to 71 and 128 to
+ * 135 have data; the rest are holes.
+ */
+static char *make_sparse_image(uint64_t size)
+{
+	char *path = strdup("/tmp/tgt-unit-sparse-XXXXXX");
+	uint8_t buf[8 * 512];
+	int fd;
+
+	fd = mkstemp(path);
+	if (fd < 0 || ftruncate(fd, size)) {
+		perror("sparse image");
+		exit(1);
+	}
+	unit_lba_pattern(buf, 64, 8);
+	if (pwrite(fd, buf, sizeof(buf), 64 * 512) != sizeof(buf)) {
+		perror("pwrite");
+		exit(1);
+	}
+	unit_lba_pattern(buf, 128, 8);
+	if (pwrite(fd, buf, sizeof(buf), 128 * 512) != sizeof(buf)) {
+		perror("pwrite");
+		exit(1);
+	}
+	close(fd);
+	return path;
+}
+
+/* Check the GET LBA STATUS reply against n (lba, blocks, status). */
+static void check_lba_status(int tid, uint64_t lun, uint64_t lba,
+			     const uint64_t (*expect)[3], int n)
+{
+	uint8_t cdb[16] = {SERVICE_ACTION_IN, SAI_GET_LBA_STATUS};
+	struct unit_cmd *cmd;
+	uint8_t *d;
+	int i;
+
+	put_unaligned_be64(lba, &cdb[2]);
+	put_unaligned_be32(4096, &cdb[10]);
+	cmd = unit_cmd_run(tid, lun, cdb, 16, 4096, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 8 + 16 * n);
+	CHECK_EQ(get_be32(cmd->in), 4 + 16 * n);
+	for (i = 0; i < n; i++) {
+		d = cmd->in + 8 + 16 * i;
+		CHECK_EQ(get_unaligned_be64(d), expect[i][0]);
+		CHECK_EQ(get_be32(d + 8), expect[i][1]);
+		CHECK_EQ(d[12], expect[i][2]);
+	}
+	unit_cmd_free(cmd);
+}
+
+static void test_get_lba_status(void)
+{
+	const uint64_t nr = 8192, huge = (1ULL << 32) + 2048;
+	const uint64_t thin[][3] = {
+		{0, 64, 1}, {64, 8, 0}, {72, 56, 1}, {128, 8, 0},
+		{136, nr - 136, 1},
+	};
+	const uint64_t full[][3] = {{100, nr - 100, 0}};
+	const uint64_t capped[][3] = {{0, 0xffffffff, 0}};
+	const uint64_t tail[][3] = {{huge - 10, 10, 0}};
+	char *image, *huge_image, buf[256];
+
+	image = make_sparse_image(nr * 512);
+	huge_image = make_sparse_image(huge * 512);
+	REQUIRE(!unit_target_create(15));
+	snprintf(buf, sizeof(buf), "path=%s,bstype=rdwr", image);
+	REQUIRE(!unit_lu_create(15, LUN, TYPE_DISK, buf));
+	snprintf(buf, sizeof(buf), "path=%s,bstype=rdwr", huge_image);
+	REQUIRE(!unit_lu_create(15, LUN + 1, TYPE_DISK, buf));
+	REQUIRE(!unit_nexus_create(15));
+	unit_clear_ua(15, LUN);
+	unit_clear_ua(15, LUN + 1);
+
+	/* Thin provisioned: the holes are deallocated. */
+	REQUIRE(!unit_lu_update(15, LUN, "thin_provisioning=1"));
+	check_lba_status(15, LUN, 0, thin, 5);
+
+	/* Fully provisioned: all LBAs are mapped. */
+	REQUIRE(!unit_lu_update(15, LUN, "thin_provisioning=0"));
+	check_lba_status(15, LUN, 100, full, 1);
+
+	/* NUMBER OF LOGICAL BLOCKS is four bytes. */
+	check_lba_status(15, LUN + 1, 0, capped, 1);
+	check_lba_status(15, LUN + 1, huge - 10, tail, 1);
+
+	unit_target_destroy(15);
+	unit_remove_image(image);
+	unit_remove_image(huge_image);
+}
+
 static void test_read_capacity_short_edtl(void)
 {
 	uint8_t cdb[10] = {READ_CAPACITY};
@@ -1440,6 +1534,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_read_capacity16_short_edtl);
 	UNIT_RUN(test_thin_provisioning_backing_store);
 	UNIT_RUN(test_unmap);
+	UNIT_RUN(test_get_lba_status);
 	UNIT_RUN(test_read);
 	UNIT_RUN(test_read_underflow);
 	UNIT_RUN(test_read_overflow);

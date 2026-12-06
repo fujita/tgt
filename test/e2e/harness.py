@@ -49,6 +49,8 @@ class Tgtd:
         self.proc = subprocess.Popen(
             [TGTD, "-f", "-C", str(CONTROL_PORT),
              "--iscsi", f"portal={HOST}:{self.port}"],
+            # As a daemon, tgtd has /dev/null as its stdin.
+            stdin=subprocess.DEVNULL,
             stdout=self.log, stderr=subprocess.STDOUT, env=self.env)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -74,7 +76,8 @@ class Tgtd:
     def tgtadm(self, *args):
         cmd = [TGTADM, "-C", str(CONTROL_PORT), "--lld", "iscsi"]
         cmd += [str(a) for a in args]
-        r = subprocess.run(cmd, env=self.env, capture_output=True, text=True)
+        r = subprocess.run(cmd, env=self.env, capture_output=True, text=True,
+                           timeout=10)
         if r.returncode != 0:
             raise RuntimeError(f"{' '.join(cmd)} failed: {r.stderr}")
         return r.stdout

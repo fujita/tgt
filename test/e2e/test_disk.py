@@ -16,6 +16,10 @@ DISK_NOIMM = "iqn.2026-12.org.tgt.test:disk-noimm"
 DISK_MP = "iqn.2026-12.org.tgt.test:disk-mp"
 # A disk on the null backing store
 DISK_NULL = "iqn.2026-12.org.tgt.test:disk-null"
+# A thin provisioned disk on a sparse file
+DISK_SPARSE = "iqn.2026-12.org.tgt.test:disk-sparse"
+# The blocks with data in the sparse file; the rest are holes.
+SPARSE_DATA = ((64, 8), (128, 8))
 
 BLOCK = 512
 BLOCKS = 8192                   # 4 MiB
@@ -56,6 +60,16 @@ class DiskTest(TgtTestCase):
         tgtd.new_lun(4, 1, img)
         tgtd.new_target(5, DISK_NULL)
         tgtd.new_lun(5, 1, "null", "--bstype", "null")
+        img = tgtd.path("disk6.img")
+        with open(img, "wb") as f:
+            f.truncate(BLOCKS * BLOCK)
+            for lba, n in SPARSE_DATA:
+                f.seek(lba * BLOCK)
+                f.write(blocks_of(lba, n))
+        tgtd.new_target(6, DISK_SPARSE)
+        tgtd.new_lun(6, 1, img)
+        tgtd.tgtadm("--op", "update", "--mode", "logicalunit", "--tid", 6,
+                    "--lun", 1, "--params", "thin_provisioning=1")
 
     def disk(self, target=DISK, **kw):
         """A logged in session, with the power on Unit Attention cleared."""
@@ -84,7 +98,7 @@ class DiskTest(TgtTestCase):
                  if k.startswith(b"TargetName=")]
         self.assertEqual(sorted(names), sorted(
             n.encode() for n in (DISK, DISK_UNSOL, DISK_NOIMM,
-                                 DISK_MP, DISK_NULL)))
+                                 DISK_MP, DISK_NULL, DISK_SPARSE)))
         addr = f"TargetAddress={HOST}:{self.tgtd.port},1".encode()
         self.assertIn(addr, keys)
         self.assertEqual(s.logout(), 0)
@@ -483,6 +497,57 @@ class DiskTest(TgtTestCase):
             self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
                              "--tid", 4, "--lun", 1, "--params",
                              "thin_provisioning=0")
+
+    def test_get_lba_status_sparse(self):
+        s = self.disk(DISK_SPARSE)
+        cases = {
+            # Start in a hole, end in a hole.
+            0: [(0, 64, 1), (64, 8, 0), (72, 56, 1), (128, 8, 0),
+                (136, BLOCKS - 136, 1)],
+            # Start in the middle of data.
+            66: [(66, 6, 0), (72, 56, 1), (128, 8, 0),
+                 (136, BLOCKS - 136, 1)],
+            # Start in the middle of a hole.
+            100: [(100, 28, 1), (128, 8, 0), (136, BLOCKS - 136, 1)],
+        }
+        for lba, expect in cases.items():
+            with self.subTest(lba=lba):
+                res = s.command(get_lba_status(lba, 4096), read_len=4096)
+                self.assertGood(res)
+                self.assertEqual(struct.unpack_from(">I", res.data)[0],
+                                 len(res.data) - 4)
+                self.assertEqual(lba_status_descs(res.data), expect)
+
+    def test_get_lba_status_not_thin(self):
+        def check(s, lba):
+            res = s.command(get_lba_status(lba, 4096), read_len=4096)
+            self.assertGood(res)
+            self.assertEqual(struct.unpack_from(">I", res.data)[0], 20)
+            self.assertEqual(lba_status_descs(res.data),
+                             [(lba, nr_blocks - lba, 0)])
+
+        # A fully provisioned logical unit reports all LBAs as mapped,
+        # whatever the backing store.
+        s = self.disk(DISK_NULL)
+        res = s.command(read_capacity16(32), read_len=32)
+        nr_blocks = struct.unpack_from(">Q", res.data)[0] + 1
+        for lba in (0, 100):
+            with self.subTest(target=DISK_NULL, lba=lba):
+                check(s, lba)
+
+        nr_blocks = BLOCKS
+        self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                         "--tid", 6, "--lun", 1, "--params",
+                         "thin_provisioning=0")
+        try:
+            s = self.disk(DISK_SPARSE)
+            for lba in (0, 66, 100):
+                with self.subTest(target=DISK_SPARSE, lba=lba):
+                    check(s, lba)
+        finally:
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", 6, "--lun", 1, "--params",
+                             "thin_provisioning=1")
 
     def test_reservation(self):
         a = self.disk()

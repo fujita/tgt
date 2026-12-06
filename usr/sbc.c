@@ -551,7 +551,7 @@ static int sbc_readcapacity16(int host_no, struct scsi_cmd *cmd)
 
 static int sbc_getlbastatus(int host_no, struct scsi_cmd *cmd)
 {
-	uint64_t offset;
+	uint64_t offset, lba, nr_blocks;
 	uint32_t alloc_len, avail_len, actual_len, remain_len;
 	unsigned char *buf;
 	uint8_t data[16];
@@ -565,18 +565,36 @@ static int sbc_getlbastatus(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 	}
 
-	offset = get_unaligned_be64(&cmd->scb[2]) << cmd->dev->blk_shift;
-	if (offset >= cmd->dev->size) {
+	lba = get_unaligned_be64(&cmd->scb[2]);
+	nr_blocks = cmd->dev->size >> cmd->dev->blk_shift;
+	if (lba >= nr_blocks) {
 		key = ILLEGAL_REQUEST;
 		asc = ASC_LBA_OUT_OF_RANGE;
 		goto sense;
 	}
+	offset = lba << cmd->dev->blk_shift;
 
 	alloc_len = get_unaligned_be32(&cmd->scb[10]);
 	if (alloc_len < 4 || scsi_get_in_edtl(cmd) < alloc_len) {
 		key = ILLEGAL_REQUEST;
 		asc = ASC_INVALID_FIELD_IN_CDB;
 		goto sense;
+	}
+
+	if (!cmd->dev->attrs.thinprovisioning) {
+		/*
+		 * The logical unit is fully provisioned, so all LBAs are
+		 * mapped. Return one descriptor for the rest of the medium.
+		 */
+		uint8_t rsp[24] = {0};
+
+		put_unaligned_be32(sizeof(rsp) - 4, &rsp[0]);
+		put_unaligned_be64(lba, &rsp[8]);
+		put_unaligned_be32(min_t(uint64_t, nr_blocks - lba, 0xffffffff),
+				   &rsp[16]);
+		scsi_set_in_data(cmd, rsp,
+				 min_t(uint32_t, alloc_len, sizeof(rsp)));
+		return SAM_STAT_GOOD;
 	}
 
 	avail_len = 0;

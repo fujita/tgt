@@ -38,6 +38,16 @@ def request_sense(alloc):
     return bytes([0x03, 0, 0, 0, alloc, 0])
 
 
+def get_lba_status(lba, alloc):
+    return struct.pack(">BBQIBB", 0x9e, 0x12, lba, alloc, 0, 0)
+
+
+def lba_status_descs(data):
+    """The (lba, blocks, provisioning status) of each descriptor."""
+    return [struct.unpack_from(">QIB", data, i)
+            for i in range(8, len(data) - 15, 16)]
+
+
 def unmap(length):
     return struct.pack(">BB4xBHB", 0x42, 0, 0, length, 0)
 
