@@ -476,6 +476,26 @@ class DiskTest(TgtTestCase):
         self.assertEqual(res.data, full)
         self.assertUnderflow(res, 12)
 
+    def test_read_capacity16_short_edtl(self):
+        s = self.disk()
+        full = s.command(read_capacity16(32), read_len=32).data
+        self.assertEqual(len(full), 32)
+        # ALLOCATION LENGTH larger than the EDTL: overflow, not an error.
+        res = s.command(read_capacity16(32), read_len=16)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:16])
+        self.assertOverflow(res, 16)
+        # The reply is shorter than the EDTL: underflow.
+        res = s.command(read_capacity16(32), read_len=40)
+        self.assertGood(res)
+        self.assertEqual(res.data, full)
+        self.assertUnderflow(res, 8)
+        # ALLOCATION LENGTH smaller than the reply.
+        res = s.command(read_capacity16(12), read_len=32)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:12])
+        self.assertUnderflow(res, 20)
+
     def test_read(self):
         s = self.disk()
         for cdb in (read6(7, 3), read10(7, 3), read12(7, 3), read16(7, 3)):

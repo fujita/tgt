@@ -517,28 +517,19 @@ sense:
 
 static int sbc_readcapacity16(int host_no, struct scsi_cmd *cmd)
 {
-	uint32_t alloc_len, avail_len, actual_len;
-	uint8_t *data;
-	uint8_t buf[32];
+	uint32_t alloc_len;
+	uint8_t data[32];
 	unsigned int bshift;
 	uint64_t size;
 	uint32_t val;
-	uint16_t asc = ASC_INVALID_FIELD_IN_CDB;
-	unsigned char key = ILLEGAL_REQUEST;
 
 	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
-		key = NOT_READY;
-		asc = ASC_MEDIUM_NOT_PRESENT;
-		goto sense;
+		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
+		return SAM_STAT_CHECK_CONDITION;
 	}
 
 	alloc_len = get_unaligned_be32(&cmd->scb[10]);
-	if (scsi_get_in_edtl(cmd) < alloc_len)
-		goto sense;
-
-	data = buf;
-	memset(data, 0, 32);
-	avail_len = 32;
+	memset(data, 0, sizeof(data));
 
 	bshift = cmd->dev->blk_shift;
 	size = cmd->dev->size >> bshift;
@@ -551,15 +542,9 @@ static int sbc_readcapacity16(int host_no, struct scsi_cmd *cmd)
 		val |= (3 << 14); /* set LBPME and LBPRZ */
 	put_unaligned_be32(val, &data[12]);
 
-	actual_len = spc_memcpy(scsi_get_in_buffer(cmd), &alloc_len,
-				data, avail_len);
-	scsi_set_in_resid_by_actual(cmd, actual_len);
+	scsi_set_in_data(cmd, data, min_t(uint32_t, alloc_len, sizeof(data)));
 
 	return SAM_STAT_GOOD;
-
-sense:
-	sense_data_build(cmd, key, asc);
-	return SAM_STAT_CHECK_CONDITION;
 }
 
 static int sbc_getlbastatus(int host_no, struct scsi_cmd *cmd)

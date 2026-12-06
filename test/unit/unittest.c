@@ -821,6 +821,39 @@ static void test_read_capacity_short_edtl(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_read_capacity16_short_edtl(void)
+{
+	uint8_t cdb[16] = {SERVICE_ACTION_IN, SAI_READ_CAPACITY_16};
+	struct unit_cmd *cmd;
+
+	cdb[13] = 32;
+
+	/* ALLOCATION LENGTH larger than the EDTL: overflow, not an error. */
+	cmd = run_read(DISK_TID, cdb, 16, 16);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 16);
+	CHECK_EQ(resid(cmd), -16);
+	CHECK_EQ(get_be32(cmd->in + 4), DISK_BLOCKS - 1);
+	CHECK_EQ(get_be32(cmd->in + 8), 512);
+	unit_cmd_free(cmd);
+
+	/* The reply is shorter than the EDTL: underflow. */
+	cmd = run_read(DISK_TID, cdb, 16, 40);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 32);
+	CHECK_EQ(resid(cmd), 8);
+	unit_cmd_free(cmd);
+
+	/* ALLOCATION LENGTH smaller than the reply. */
+	cdb[13] = 12;
+	cmd = run_read(DISK_TID, cdb, 16, 32);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 12);
+	CHECK_EQ(resid(cmd), 20);
+	CHECK_EQ(get_be32(cmd->in + 8), 512);
+	unit_cmd_free(cmd);
+}
+
 static void test_read(void)
 {
 	uint8_t cdb[10], expect[4 * 512];
@@ -1322,6 +1355,7 @@ int main(int argc, char **argv)
 
 	UNIT_RUN(test_read_capacity);
 	UNIT_RUN(test_read_capacity_short_edtl);
+	UNIT_RUN(test_read_capacity16_short_edtl);
 	UNIT_RUN(test_read);
 	UNIT_RUN(test_read_underflow);
 	UNIT_RUN(test_read_overflow);
