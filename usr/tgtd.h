@@ -335,6 +335,8 @@ extern int scsi_cmd_perform(int host_no, struct scsi_cmd *cmd);
 extern void sense_data_build(struct scsi_cmd *cmd, uint8_t key, uint16_t asc);
 extern void sense_data_build_with_info(struct scsi_cmd *cmd, uint8_t key,
 				       uint16_t asc, uint64_t info);
+extern void scsi_set_in_data(struct scsi_cmd *cmd, const void *buf,
+			     uint32_t len);
 extern uint64_t scsi_rw_offset(uint8_t *scb);
 extern uint32_t scsi_rw_count(uint8_t *scb);
 extern int scsi_is_io_opcode(unsigned char op);

@@ -105,6 +105,49 @@ static void cdb_rw10(uint8_t *cdb, uint8_t op, uint32_t lba, uint16_t blocks)
 	put_be16(cdb + 7, blocks);
 }
 
+/* Helpers called directly, without a command queue */
+
+/*
+ * Call scsi_set_in_data() with 16 bytes of data and a read buffer of
+ * edtl bytes. The buffer is allocated with its exact size, so that
+ * AddressSanitizer catches a write past the EDTL.
+ */
+static void check_set_in_data(uint32_t edtl)
+{
+	struct scsi_cmd scmd;
+	uint8_t data[16], *buf = NULL;
+	uint32_t i, n = edtl < sizeof(data) ? edtl : sizeof(data);
+
+	for (i = 0; i < sizeof(data); i++)
+		data[i] = i + 1;
+
+	memset(&scmd, 0, sizeof(scmd));
+	if (edtl) {
+		buf = malloc(edtl);
+		memset(buf, UNIT_STALE_BYTE, edtl);
+	}
+	scsi_set_in_buffer(&scmd, buf);
+	scsi_set_in_edtl(&scmd, edtl);
+
+	scsi_set_in_data(&scmd, data, sizeof(data));
+
+	CHECK_EQ(scsi_get_in_transfer_len(&scmd), n);
+	CHECK_EQ(scsi_get_in_resid(&scmd), (int32_t)(edtl - sizeof(data)));
+	if (n)
+		CHECK(!memcmp(buf, data, n));
+	for (i = n; i < edtl; i++)
+		CHECK_EQ(buf[i], UNIT_STALE_BYTE);
+	free(buf);
+}
+
+static void test_set_in_data(void)
+{
+	check_set_in_data(32);		/* underflow */
+	check_set_in_data(16);
+	check_set_in_data(8);		/* overflow */
+	check_set_in_data(0);		/* no read buffer */
+}
+
 /* SPC commands on a disk LU */
 
 static void test_unit_attention(void)
@@ -731,6 +774,8 @@ static void teardown(void)
 int main(int argc, char **argv)
 {
 	setup();
+
+	UNIT_RUN(test_set_in_data);
 
 	UNIT_RUN(test_unit_attention);
 	UNIT_RUN(test_tur_with_read_buffer);

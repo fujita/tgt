@@ -390,6 +390,22 @@ uint64_t scsi_get_devid(int lid, uint8_t *p)
 	return fn(p);
 }
 
+/*
+ * Return len bytes of data from buf for a command that reads. len is
+ * the SCSI-Presented Data Transfer Length: the data that the command
+ * returns, e.g. min(allocation length, response length). Only the
+ * part that fits in the Expected Data Transfer Length is copied; a
+ * transport reports the rest as a residual.
+ */
+void scsi_set_in_data(struct scsi_cmd *cmd, const void *buf, uint32_t len)
+{
+	uint32_t n = min_t(uint32_t, len, scsi_get_in_edtl(cmd));
+
+	if (n)
+		memcpy(scsi_get_in_buffer(cmd), buf, n);
+	scsi_set_in_resid_by_actual(cmd, len);
+}
+
 uint64_t scsi_rw_offset(uint8_t *scb)
 {
 	uint64_t off;
