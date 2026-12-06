@@ -70,14 +70,6 @@ static void set_medium_error(int *result, uint8_t *key, uint16_t *asc)
 	*asc = ASC_READ_ERROR;
 }
 
-static int bs_glfs_discard(glfs_fd_t *gfd, off_t offset, size_t len)
-{
-#ifdef BS_GLFS_DISCARD
-	return glfs_discard(gfd, offset, len);
-#endif
-	return 0;
-}
-
 static void bs_glfs_request(struct scsi_cmd *cmd)
 {
 	glfs_fd_t *gfd = GFSP(cmd->dev)->gfd;
@@ -231,18 +223,6 @@ write:
 		break;
 	case WRITE_SAME:
 	case WRITE_SAME_16:
-		/* WRITE_SAME used to punch hole in file */
-		if (cmd->scb[1] & 0x08) {
-			ret = bs_glfs_discard(gfd, offset, tl);
-			if (ret != 0) {
-				eprintf("Failed WRITE_SAME command\n");
-				result = SAM_STAT_CHECK_CONDITION;
-				key = HARDWARE_ERROR;
-				asc = ASC_INTERNAL_TGT_FAILURE;
-				break;
-			}
-			break;
-		}
 		while (tl > 0) {
 			blocksize = 1 << cmd->dev->blk_shift;
 			tmpbuf = scsi_get_out_buffer(cmd);
@@ -310,52 +290,6 @@ verify:
 		}
 
 		free(tmpbuf);
-		break;
-	case UNMAP:
-		if (!cmd->dev->attrs.thinprovisioning) {
-			result = SAM_STAT_CHECK_CONDITION;
-			key = ILLEGAL_REQUEST;
-			asc = ASC_INVALID_FIELD_IN_CDB;
-			break;
-		}
-
-		length = scsi_get_out_edtl(cmd);
-		tmpbuf = scsi_get_out_buffer(cmd);
-
-		if (length < 8)
-			break;
-
-		length -= 8;
-		tmpbuf += 8;
-
-		while (length >= 16) {
-			offset = get_unaligned_be64(&tmpbuf[0]);
-			offset = offset << cmd->dev->blk_shift;
-
-			tl = get_unaligned_be32(&tmpbuf[8]);
-			tl = tl << cmd->dev->blk_shift;
-
-			if (offset + tl > cmd->dev->size) {
-				eprintf("UNMAP beyond EOF\n");
-				result = SAM_STAT_CHECK_CONDITION;
-				key = ILLEGAL_REQUEST;
-				asc = ASC_LBA_OUT_OF_RANGE;
-				break;
-			}
-
-			if (tl > 0) {
-				if (bs_glfs_discard(gfd, offset, tl) != 0) {
-					eprintf("Failed UNMAP\n");
-					result = SAM_STAT_CHECK_CONDITION;
-					key = HARDWARE_ERROR;
-					asc = ASC_INTERNAL_TGT_FAILURE;
-					break;
-				}
-			}
-
-			length -= 16;
-			tmpbuf += 16;
-		}
 		break;
 	default:
 		break;

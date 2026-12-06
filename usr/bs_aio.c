@@ -454,7 +454,6 @@ __attribute__((constructor)) static void register_bs_module(void)
 		SYNCHRONIZE_CACHE,
 		SYNCHRONIZE_CACHE_16,
 		TEST_UNIT_READY,
-		UNMAP,
 		VERIFY_10,
 		VERIFY_12,
 		VERIFY_16,
