@@ -288,6 +288,30 @@ static void test_report_luns(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_report_luns_small_alloc(void)
+{
+	static const uint32_t allocs[] = {0, 4, 8, 12, 15};
+	uint8_t cdb[12] = {REPORT_LUNS};
+	struct unit_cmd *cmd;
+	unsigned int i;
+
+	/*
+	 * An allocation length smaller than 16 is not an error. The reply
+	 * is truncated to the allocation length.
+	 */
+	for (i = 0; i < ARRAY_SIZE(allocs); i++) {
+		put_be32(cdb + 6, allocs[i]);
+		cmd = unit_cmd_run(DISK_TID, 0, cdb, 12, 4096, NULL, 0);
+		CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+		CHECK_EQ(transfer_len(cmd), allocs[i]);
+		CHECK_EQ(resid(cmd), 4096 - allocs[i]);
+		/* The LUN list length is not truncated. */
+		if (allocs[i] >= 4)
+			CHECK_EQ(get_be32(cmd->in), 16);
+		unit_cmd_free(cmd);
+	}
+}
+
 static void test_report_luns_short_edtl(void)
 {
 	uint8_t cdb[12] = {REPORT_LUNS};
@@ -1142,6 +1166,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_inquiry_vpd);
 	UNIT_RUN(test_report_luns);
 	UNIT_RUN(test_report_luns_short_edtl);
+	UNIT_RUN(test_report_luns_small_alloc);
 	UNIT_RUN(test_report_opcodes);
 	UNIT_RUN(test_report_opcodes_short_edtl);
 	UNIT_RUN(test_pr_in_short_edtl);

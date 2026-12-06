@@ -382,8 +382,6 @@ int spc_report_luns(int host_no, struct scsi_cmd *cmd)
 	uint8_t *scb = cmd->scb;
 
 	alloc_len = get_unaligned_be32(&scb[6]);
-	if (alloc_len < 16)
-		goto sense;
 
 	/* The 8-byte header and 8 bytes for each LUN */
 	avail_len = 8;

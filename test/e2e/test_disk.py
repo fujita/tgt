@@ -217,6 +217,17 @@ class DiskTest(TgtTestCase):
         self.assertEqual(res.data, full[:16])
         self.assertUnderflow(res, 4096 - 16)
 
+    def test_report_luns_small_alloc(self):
+        # An allocation length smaller than 16 is not an error. The
+        # reply is truncated to the allocation length.
+        s = self.disk()
+        full = s.command(report_luns(4096), lun=0, read_len=4096).data
+        for alloc in (0, 4, 8, 12, 15):
+            res = s.command(report_luns(alloc), lun=0, read_len=4096)
+            self.assertGood(res)
+            self.assertEqual(res.data, full[:alloc])
+            self.assertUnderflow(res, 4096 - alloc)
+
     def test_report_opcodes(self):
         s = self.disk()
         res = s.command(report_opcodes(4096), read_len=4096)
