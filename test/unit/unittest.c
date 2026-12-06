@@ -301,6 +301,39 @@ static void test_request_sense(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_request_sense_short_edtl(void)
+{
+	uint8_t cdb[6] = {REQUEST_SENSE, 0, 0, 0, 252, 0};
+	struct unit_cmd *cmd;
+
+	/*
+	 * The allocation length is larger than the EDTL. The 18 bytes of
+	 * sense data do not fit in the EDTL: overflow.
+	 */
+	cmd = run_read(DISK_TID, cdb, 6, 8);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 8);
+	CHECK_EQ(resid(cmd), -10);
+	/* The additional sense length is not truncated. */
+	CHECK_EQ(cmd->in[7], 10);
+	unit_cmd_free(cmd);
+
+	/* The sense data fits in the EDTL exactly. */
+	cmd = run_read(DISK_TID, cdb, 6, 18);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 18);
+	CHECK_EQ(resid(cmd), 0);
+	unit_cmd_free(cmd);
+
+	/* The allocation length is smaller than the sense data. */
+	cdb[4] = 8;
+	cmd = run_read(DISK_TID, cdb, 6, 252);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 8);
+	CHECK_EQ(resid(cmd), 244);
+	unit_cmd_free(cmd);
+}
+
 static void test_mode_sense(void)
 {
 	uint8_t cdb[6] = {MODE_SENSE, 0, 0x3f, 0, 255, 0};
@@ -824,6 +857,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_inquiry_vpd);
 	UNIT_RUN(test_report_luns);
 	UNIT_RUN(test_request_sense);
+	UNIT_RUN(test_request_sense_short_edtl);
 	UNIT_RUN(test_mode_sense);
 
 	UNIT_RUN(test_read_capacity);

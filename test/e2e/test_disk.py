@@ -199,6 +199,27 @@ class DiskTest(TgtTestCase):
         self.assertEqual(res.data[2] & 0x0f, NO_SENSE)
         self.assertUnderflow(res, 252 - 18)
 
+    def test_request_sense_short_edtl(self):
+        # The allocation length (252) is larger than the EDTL.
+        s = self.disk()
+        full = s.command(request_sense(252), read_len=252).data
+        self.assertEqual(len(full), 18)
+        # The sense data does not fit in the EDTL: overflow.
+        res = s.command(request_sense(252), read_len=8)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:8])
+        self.assertOverflow(res, 10)
+        # The sense data fits in the EDTL exactly.
+        res = s.command(request_sense(252), read_len=18)
+        self.assertGood(res)
+        self.assertEqual(res.data, full)
+        self.assertNoResidual(res)
+        # The allocation length is smaller than the sense data.
+        res = s.command(request_sense(8), read_len=252)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:8])
+        self.assertUnderflow(res, 244)
+
     def test_mode_sense(self):
         s = self.disk()
         res = s.command(mode_sense6(0x3f, 255), read_len=255)
