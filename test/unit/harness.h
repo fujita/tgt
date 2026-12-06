@@ -49,6 +49,9 @@ int unit_nexus_create(int tid);
 /* params is a tgtadm style string, e.g. "path=/tmp/x,bstype=rdwr" */
 int unit_lu_create(int tid, uint64_t lun, int dev_type, const char *params);
 
+/* Change an LU as "tgtadm --op update --mode logicalunit" does. */
+int unit_lu_update(int tid, uint64_t lun, const char *params);
+
 /*
  * Run one command and wait for it to complete.
  *

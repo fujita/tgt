@@ -603,6 +603,70 @@ static void test_mode_sense(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_mode_page_limit(void)
+{
+	uint8_t cdb[6] = {MODE_SENSE, 0, 0x3f, 0, 255, 0};
+	struct unit_cmd *cmd;
+	char params[256];
+	uint32_t len, room;
+
+	snprintf(params, sizeof(params), "path=%s,bstype=rdwr", disk_image);
+	REQUIRE(!unit_target_create(11));
+	REQUIRE(!unit_lu_create(11, LUN, TYPE_DISK, params));
+	REQUIRE(!unit_nexus_create(11));
+
+	/* Clear the power on Unit Attention. */
+	cmd = unit_cmd_run(11, LUN, cdb, 6, 255, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_CHECK_CONDITION);
+	unit_cmd_free(cmd);
+
+	cmd = unit_cmd_run(11, LUN, cdb, 6, 255, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	len = transfer_len(cmd);
+	unit_cmd_free(cmd);
+
+	/*
+	 * All mode pages must fit in a MODE SENSE(6) reply of 255 bytes. A
+	 * page one byte too large is rejected. room - 2 is the size of a
+	 * page that fits exactly (2 bytes for the page header).
+	 */
+	room = 255 - len;
+	snprintf(params, sizeof(params), "mode_page=0x20:0:%u:7", room - 1);
+	CHECK(unit_lu_update(11, LUN, params));
+	snprintf(params, sizeof(params), "mode_page=0x20:0:%u:7", room - 2);
+	CHECK(!unit_lu_update(11, LUN, params));
+
+	cmd = unit_cmd_run(11, LUN, cdb, 6, 255, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 255);
+	CHECK_EQ(cmd->in[0], 254);
+	unit_cmd_free(cmd);
+
+	/* Replace the page: the old page is not counted. */
+	snprintf(params, sizeof(params), "mode_page=0x20:0:%u:8", room - 2);
+	CHECK(!unit_lu_update(11, LUN, params));
+	/* A rejected page does not remove the old one. */
+	snprintf(params, sizeof(params), "mode_page=0x20:0:%u:9", room - 1);
+	CHECK(unit_lu_update(11, LUN, params));
+	cdb[2] = 0x20;
+	cmd = unit_cmd_run(11, LUN, cdb, 6, 255, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(cmd->in[13], room - 2);
+	CHECK_EQ(cmd->in[14], 8);
+	unit_cmd_free(cmd);
+
+	/*
+	 * Page code 3Fh, subpage code FFh, a negative size, and a page_0
+	 * page longer than its one-byte PAGE LENGTH field are rejected.
+	 */
+	CHECK(unit_lu_update(11, LUN, "mode_page=0x3f:0:2"));
+	CHECK(unit_lu_update(11, LUN, "mode_page=0x21:0xff:2"));
+	CHECK(unit_lu_update(11, LUN, "mode_page=0x21:0:256"));
+	CHECK(unit_lu_update(11, LUN, "mode_page=0x21:0:-1"));
+
+	unit_target_destroy(11);
+}
+
 static void test_mode_sense_short_edtl(void)
 {
 	uint8_t cdb[6] = {MODE_SENSE, 0, 0x3f, 0, 255, 0};
@@ -1174,6 +1238,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_request_sense_short_edtl);
 	UNIT_RUN(test_mode_sense);
 	UNIT_RUN(test_mode_sense_short_edtl);
+	UNIT_RUN(test_mode_page_limit);
 
 	UNIT_RUN(test_read_capacity);
 	UNIT_RUN(test_read);

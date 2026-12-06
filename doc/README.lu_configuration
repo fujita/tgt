@@ -83,6 +83,13 @@ Create mode page '0x1c', subpage 0 and 10 bytes of data.
 tgtadm --lld iscsi --mode logicalunit --op update --tid 1 --lun 2 \
          --params mode_page=0x1c:0:10:8:0:0:0:0:0:0:0:0:0
 
+A mode page that has the same page and subpage as an existing one
+replaces it. All mode pages of a logical unit, with their headers,
+must fit in 243 bytes, so that MODE SENSE(6) can return all of them.
+The page code must be 0x3e or less and the subpage 0xfe or less. A
+page with subpage 0 has 255 bytes of data or less. A mode page that
+does not meet these rules is rejected.
+
 
 SMC unique options
 ------------------

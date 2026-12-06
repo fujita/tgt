@@ -733,8 +733,9 @@ int spc_mode_sense_dev_spec(struct scsi_cmd *cmd, uint8_t dev_spec)
 		p += build_mode_page(p, pg, pctrl);
 
 	if (mode6) {
+		/* add_mode_page() makes sure that this fits in one byte */
 		mod_data_len = avail_len - 1;
-		data[0] = mod_data_len & 0xff;
+		data[0] = mod_data_len;
 		data[2] = dev_spec;
 		data[3] = blk_desc_len;
 	} else {
@@ -1773,12 +1774,50 @@ static struct mode_pg *alloc_mode_pg(uint8_t pcode, uint8_t subpcode,
 	return pg;
 }
 
+/*
+ * The MODE SENSE(6) header, one block descriptor and all mode pages
+ * must fit in 255 bytes, the largest allocation length of MODE SENSE(6).
+ * Then MODE SENSE can always return all mode pages.
+ */
+#define MODE_PAGES_MAX_LEN	(255 - 4 - BLOCK_DESCRIPTOR_LEN)
+
+/*
+ * Check a mode page before it is added. It replaces the page with the
+ * same page code and subpage code, if there is one.
+ */
+static int check_mode_page(struct scsi_lu *lu, long pcode, long subpcode,
+			   long size)
+{
+	struct mode_pg *pg, *old;
+	long len;
+
+	/* 3Fh and FFh mean all pages and all subpages in MODE SENSE. */
+	if (pcode < 0 || pcode > 0x3e || subpcode < 0 || subpcode > 0xfe ||
+	    size < 0 || size > MODE_PAGES_MAX_LEN)
+		return -1;
+
+	/* The PAGE LENGTH field of the page_0 format is one byte. */
+	if (!subpcode && size > 0xff)
+		return -1;
+
+	old = find_mode_page(lu, pcode, subpcode);
+	len = (subpcode ? 4 : 2) + size;
+	list_for_each_entry(pg, &lu->mode_pages, mode_pg_siblings) {
+		if (pg != old)
+			len += mode_page_len(pg);
+	}
+	if (len > MODE_PAGES_MAX_LEN)
+		return -1;
+
+	return 0;
+}
+
 tgtadm_err add_mode_page(struct scsi_lu *lu, char *p)
 {
 	tgtadm_err adm_err = TGTADM_SUCCESS;
 	int i, tmp;
-	uint8_t pcode, subpcode, *data;
-	uint16_t size;
+	long pcode, subpcode, size;
+	uint8_t *data;
 	struct mode_pg *pg;
 
 	pcode = subpcode = i = size = 0;
@@ -1794,6 +1833,13 @@ tgtadm_err add_mode_page(struct scsi_lu *lu, char *p)
 			break;
 		case 2:
 			size = strtol(p, NULL, 0);
+
+			if (check_mode_page(lu, pcode, subpcode, size)) {
+				adm_err = TGTADM_INVALID_REQUEST;
+				eprintf("Invalid mode page %ld (0x%02lx), "
+					"size %ld\n", pcode, subpcode, size);
+				goto exit;
+			}
 
 			pg = find_mode_page(lu, pcode, subpcode);
 			if (pg) {
@@ -1815,7 +1861,7 @@ tgtadm_err add_mode_page(struct scsi_lu *lu, char *p)
 				tmp = strtol(p, NULL, 0);
 				if (tmp > UINT8_MAX)
 					eprintf("Incorrect value %d "
-						"Mode page %d (0x%02x), index: %d\n",
+						"Mode page %ld (0x%02lx), index: %d\n",
 						tmp, pcode, subpcode, i - 3);
 				data[i - 3] = (uint8_t)tmp;
 			}
@@ -1829,8 +1875,8 @@ tgtadm_err add_mode_page(struct scsi_lu *lu, char *p)
 
 	if (i > size + 3) {
 		adm_err = TGTADM_INVALID_REQUEST;
-		eprintf("Mode Page %d (0x%02x): param_count %d > "
-			"MODE PAGE size : %d\n", pcode, subpcode, i, size + 3);
+		eprintf("Mode Page %ld (0x%02lx): param_count %d > "
+			"MODE PAGE size : %ld\n", pcode, subpcode, i, size + 3);
 	}
 exit:
 	return adm_err;

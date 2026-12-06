@@ -98,6 +98,18 @@ int unit_lu_create(int tid, uint64_t lun, int dev_type, const char *params)
 	return err;
 }
 
+int unit_lu_update(int tid, uint64_t lun, const char *params)
+{
+	char *p = strdup(params);
+	int err;
+
+	if (!p)
+		return -ENOMEM;
+	err = tgt_device_update(tid, lun, p);
+	free(p);
+	return err;
+}
+
 /*
  * Check that the transfer length and the residual of one direction
  * agree with the Expected Data Transfer Length. Use the EDTL that the

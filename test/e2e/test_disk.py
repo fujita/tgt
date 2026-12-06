@@ -12,6 +12,8 @@ from scsi import *
 DISK = "iqn.2026-12.org.tgt.test:disk"
 DISK_UNSOL = "iqn.2026-12.org.tgt.test:disk-unsol"
 DISK_NOIMM = "iqn.2026-12.org.tgt.test:disk-noimm"
+# A disk for tests that add mode pages
+DISK_MP = "iqn.2026-12.org.tgt.test:disk-mp"
 
 BLOCK = 512
 BLOCKS = 8192                   # 4 MiB
@@ -46,6 +48,10 @@ class DiskTest(TgtTestCase):
                     "--name", "InitialR2T", "--value", "No")
         tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 3,
                     "--name", "ImmediateData", "--value", "No")
+        img = tgtd.path("disk4.img")
+        make_image(img, BLOCKS * BLOCK, lba_pattern)
+        tgtd.new_target(4, DISK_MP)
+        tgtd.new_lun(4, 1, img)
 
     def disk(self, target=DISK, **kw):
         """A logged in session, with the power on Unit Attention cleared."""
@@ -73,7 +79,8 @@ class DiskTest(TgtTestCase):
         names = [k[len(b"TargetName="):] for k in keys
                  if k.startswith(b"TargetName=")]
         self.assertEqual(sorted(names), sorted(
-            n.encode() for n in (DISK, DISK_UNSOL, DISK_NOIMM)))
+            n.encode() for n in (DISK, DISK_UNSOL, DISK_NOIMM,
+                                 DISK_MP)))
         addr = f"TargetAddress={HOST}:{self.tgtd.port},1".encode()
         self.assertIn(addr, keys)
         self.assertEqual(s.logout(), 0)
@@ -390,6 +397,29 @@ class DiskTest(TgtTestCase):
         self.assertEqual(struct.unpack_from(">H", res.data)[0] + 2, n + 4)
         self.assertEqual(res.data[3], 0x10)
         self.assertOverflow(res, n + 4 - 8)
+
+    def test_mode_page_limit(self):
+        def add_page(page):
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", 4, "--lun", 1, "--params",
+                             "mode_page=" + page)
+
+        s = self.disk(DISK_MP)
+        res = s.command(mode_sense6(0x3f, 255), read_len=255)
+        self.assertGood(res)
+        room = 255 - len(res.data)
+        # All mode pages must fit in a MODE SENSE(6) reply of 255
+        # bytes. A page has a 2-byte header.
+        with self.assertRaises(RuntimeError):
+            add_page(f"0x20:0:{room - 1}:7")
+        add_page(f"0x20:0:{room - 2}:7")
+        res = s.command(mode_sense6(0x3f, 255), read_len=255)
+        self.assertGood(res)
+        self.assertEqual(len(res.data), 255)
+        self.assertEqual(res.data[0], 254)
+        res = s.command(mode_sense6(0x20, 255), read_len=255)
+        self.assertGood(res)
+        self.assertEqual(res.data[12:15], bytes([0x20, room - 2, 7]))
 
     def test_reservation(self):
         a = self.disk()
