@@ -2078,6 +2078,13 @@ tgtadm_err lu_config(struct scsi_lu *lu, char *params, match_fn_t *fn)
 			break;
 		case Opt_thinprovisioning:
 			match_strncpy(buf, &args[0], sizeof(buf));
+			if (atoi(buf) && !lu->bst->bs_thin_provisioning) {
+				eprintf("%s backing store does not support"
+					" thin provisioning\n",
+					lu->bst->bs_name);
+				adm_err = TGTADM_INVALID_REQUEST;
+				break;
+			}
 			attrs->thinprovisioning = atoi(buf);
 			/* update the provisioning vpd page */
 			lu_vpd[PCODE_OFFSET(0xb0)]->vpd_update(lu, NULL);

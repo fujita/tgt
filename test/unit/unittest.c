@@ -799,6 +799,42 @@ static void test_read_capacity(void)
 	unit_cmd_free(cmd);
 }
 
+static int lu_lbpme(int tid, uint64_t lun)
+{
+	uint8_t cdb[16] = {SERVICE_ACTION_IN, SAI_READ_CAPACITY_16};
+	struct unit_cmd *cmd;
+	int lbpme;
+
+	cdb[13] = 32;
+	cmd = unit_cmd_run(tid, lun, cdb, 16, 32, NULL, 0);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	lbpme = cmd->in[14] & 0x80;
+	unit_cmd_free(cmd);
+	return lbpme;
+}
+
+static void test_thin_provisioning_backing_store(void)
+{
+	char params[256];
+
+	snprintf(params, sizeof(params), "path=%s,bstype=rdwr", disk_image);
+	REQUIRE(!unit_target_create(13));
+	REQUIRE(!unit_lu_create(13, LUN, TYPE_DISK, params));
+	REQUIRE(!unit_lu_create(13, LUN + 1, TYPE_DISK,
+				"path=/dev/null,bstype=null"));
+	REQUIRE(!unit_nexus_create(13));
+	unit_clear_ua(13, LUN);
+	unit_clear_ua(13, LUN + 1);
+
+	/* Only the rdwr backing store supports thin provisioning. */
+	CHECK(unit_lu_update(13, LUN + 1, "thin_provisioning=1"));
+	CHECK_EQ(lu_lbpme(13, LUN + 1), 0);
+	CHECK(!unit_lu_update(13, LUN + 1, "thin_provisioning=0"));
+
+	CHECK(!unit_lu_update(13, LUN, "thin_provisioning=1"));
+	CHECK_EQ(lu_lbpme(13, LUN), 0x80);
+}
+
 static void test_read_capacity_short_edtl(void)
 {
 	uint8_t cdb[10] = {READ_CAPACITY};
@@ -1356,6 +1392,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_read_capacity);
 	UNIT_RUN(test_read_capacity_short_edtl);
 	UNIT_RUN(test_read_capacity16_short_edtl);
+	UNIT_RUN(test_thin_provisioning_backing_store);
 	UNIT_RUN(test_read);
 	UNIT_RUN(test_read_underflow);
 	UNIT_RUN(test_read_overflow);

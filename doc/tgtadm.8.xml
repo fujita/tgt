@@ -421,6 +421,10 @@ tgtadm --lld iscsi --mode logicalunit --op update --tid 1 --lun 1 \
 	    Thin-provisioning works for LUNs stored on filesystems
 	    that support FALLOC_FL_PUNCH_HOLE.
           </para>
+          <para>
+	    Only the rdwr backing store supports thin-provisioning.
+	    With other backing stores, thin_provisioning=1 is rejected.
+          </para>
 	  <para>
 	    When using thin-provisioning option with a block device such a
 	    SSD or ZVOL, UNMAP SCSI command discards the region from

@@ -14,6 +14,8 @@ DISK_UNSOL = "iqn.2026-12.org.tgt.test:disk-unsol"
 DISK_NOIMM = "iqn.2026-12.org.tgt.test:disk-noimm"
 # A disk for tests that add mode pages
 DISK_MP = "iqn.2026-12.org.tgt.test:disk-mp"
+# A disk on the null backing store
+DISK_NULL = "iqn.2026-12.org.tgt.test:disk-null"
 
 BLOCK = 512
 BLOCKS = 8192                   # 4 MiB
@@ -52,6 +54,8 @@ class DiskTest(TgtTestCase):
         make_image(img, BLOCKS * BLOCK, lba_pattern)
         tgtd.new_target(4, DISK_MP)
         tgtd.new_lun(4, 1, img)
+        tgtd.new_target(5, DISK_NULL)
+        tgtd.new_lun(5, 1, "null", "--bstype", "null")
 
     def disk(self, target=DISK, **kw):
         """A logged in session, with the power on Unit Attention cleared."""
@@ -80,7 +84,7 @@ class DiskTest(TgtTestCase):
                  if k.startswith(b"TargetName=")]
         self.assertEqual(sorted(names), sorted(
             n.encode() for n in (DISK, DISK_UNSOL, DISK_NOIMM,
-                                 DISK_MP)))
+                                 DISK_MP, DISK_NULL)))
         addr = f"TargetAddress={HOST}:{self.tgtd.port},1".encode()
         self.assertIn(addr, keys)
         self.assertEqual(s.logout(), 0)
@@ -434,6 +438,29 @@ class DiskTest(TgtTestCase):
         res = s.command(mode_sense6(0x20, 255), read_len=255)
         self.assertGood(res)
         self.assertEqual(res.data[12:15], bytes([0x20, room - 2, 7]))
+
+    def test_thin_provisioning_backing_store(self):
+        def set_thin(tid, value):
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", tid, "--lun", 1, "--params",
+                             f"thin_provisioning={value}")
+
+        def lbp_bits(target):
+            s = self.disk(target)
+            res = s.command(read_capacity16(32), read_len=32)
+            self.assertGood(res)
+            return res.data[14] & 0xc0     # LBPME and LBPRZ
+
+        # Only the rdwr backing store supports thin provisioning.
+        with self.assertRaises(RuntimeError):
+            set_thin(5, 1)
+        self.assertEqual(lbp_bits(DISK_NULL), 0)
+        set_thin(5, 0)
+        set_thin(4, 1)
+        try:
+            self.assertEqual(lbp_bits(DISK_MP), 0xc0)
+        finally:
+            set_thin(4, 0)
 
     def test_reservation(self):
         a = self.disk()
