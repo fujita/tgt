@@ -1,0 +1,403 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Tests for a disk LU over iSER.
+#
+# These run as root inside the test VM (see run.sh and guest.sh). The
+# Linux iSCSI initiator with ib_iser logs in over Soft-RoCE, and the tests
+# send SCSI commands to the LU with SG_IO. The test chooses the CDB and
+# the buffer length, which the initiator sends as the Expected Data
+# Transfer Length.
+#
+# The read buffer is filled with FILL and sent with SG_FLAG_DIRECT_IO, so
+# the target writes into it with RDMA. A byte that is not FILL was
+# written by the target, also past the length that the initiator
+# reports.
+#
+# The Linux initiator cannot send bidirectional commands and only sends
+# well formed PDUs, so these tests cover the data paths, not malformed
+# PDUs.
+
+import os
+import struct
+import subprocess
+import sys
+import threading
+import time
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", "e2e"))
+
+from harness import Tgtd, TGTADM, CONTROL_PORT, make_image, lba_pattern
+from scsi import *
+from sgio import SgDevice
+
+ADDR = os.environ.get("TGT_ISER_ADDR", "192.168.77.1")
+ISER_PORT = 3260
+
+DISK = "iqn.2026-12.org.tgt.test:iser-disk"
+DISK_UNSOL = "iqn.2026-12.org.tgt.test:iser-disk-unsol"
+DISK_NOIMM = "iqn.2026-12.org.tgt.test:iser-disk-noimm"
+
+BLOCK = 512
+BLOCKS = 8192                   # 4 MiB
+# Blocks below WRITE_AREA are only read, so they keep the LBA pattern.
+WRITE_AREA = 4096
+# The largest command of the Linux iSER initiator: ib_iser max_sectors
+# is 1024 by default.
+MAX_BLOCKS = 1024
+
+FILL = 0xa5
+
+
+def block_of(lba):
+    return lba_pattern((lba + 1) * BLOCK)[lba * BLOCK:]
+
+
+def blocks_of(lba, count):
+    return lba_pattern((lba + count) * BLOCK)[lba * BLOCK:]
+
+
+def payload(count, seed):
+    """Data for a write that differs from the LBA pattern."""
+    unit = b"%02d-tgt-iser-write-" % seed
+    return (unit * (count * BLOCK // len(unit) + 1))[:count * BLOCK]
+
+
+def iscsiadm(*args, check=True):
+    cmd = ["iscsiadm"] + [str(a) for a in args]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd)} failed: {r.stdout}{r.stderr}")
+    return r
+
+
+class IserTgtd(Tgtd):
+    """tgtd with the iser LLD.
+
+    The iscsi (TCP) portal stays on the loopback address, so that only
+    iSER is used on ADDR.
+    """
+
+    def tgtadm(self, *args):
+        cmd = [TGTADM, "-C", str(CONTROL_PORT), "--lld", "iser"]
+        cmd += [str(a) for a in args]
+        r = subprocess.run(cmd, env=self.env, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"{' '.join(cmd)} failed: {r.stderr}")
+        return r.stdout
+
+
+class Initiator:
+    """The Linux iSCSI initiator, logged in over iSER."""
+
+    def __init__(self):
+        self.targets = []
+
+    def login(self, target):
+        portal = f"{ADDR}:{ISER_PORT}"
+        iscsiadm("-m", "node", "-o", "new", "-T", target, "-p", portal)
+        self.targets.append(target)
+        iscsiadm("-m", "node", "-T", target, "-p", portal, "-o", "update",
+                 "-n", "iface.transport_name", "-v", "iser")
+        iscsiadm("-m", "node", "-T", target, "-p", portal, "--login")
+        # "iser: [1] 192.168.77.1:3260,1 iqn... (non-flash)"
+        out = iscsiadm("-m", "session").stdout
+        if not any(l.startswith("iser:") and f" {target} " in l + " "
+                   for l in out.splitlines()):
+            raise RuntimeError(f"{target}: not logged in over iSER:\n{out}")
+        return self._sg_of(target, lun=1)
+
+    def _sg_of(self, target, lun):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            for s in os.listdir("/sys/class/iscsi_session"):
+                base = os.path.join("/sys/class/iscsi_session", s)
+                with open(os.path.join(base, "targetname")) as f:
+                    if f.read().strip() != target:
+                        continue
+                dev = os.path.join(base, "device")
+                for t in os.listdir(dev):
+                    if not t.startswith("target"):
+                        continue
+                    for lu in os.listdir(os.path.join(dev, t)):
+                        if not lu.endswith(f":{lun}"):
+                            continue
+                        sgdir = os.path.join(dev, t, lu, "scsi_generic")
+                        if not os.path.isdir(sgdir):
+                            continue
+                        for name in os.listdir(sgdir):
+                            path = "/dev/" + name
+                            if os.path.exists(path):
+                                return path
+            time.sleep(0.1)
+        raise RuntimeError(f"no sg device for {target} LUN {lun}")
+
+    def logout_all(self):
+        portal = f"{ADDR}:{ISER_PORT}"
+        for target in self.targets:
+            iscsiadm("-m", "node", "-T", target, "-p", portal, "--logout",
+                     check=False)
+            iscsiadm("-m", "node", "-T", target, "-p", portal, "-o",
+                     "delete", check=False)
+        self.targets = []
+
+
+class IserTestCase(unittest.TestCase):
+    """One tgtd per test class, logged in over iSER."""
+
+    @classmethod
+    def setUpClass(cls):
+        if os.geteuid() != 0:
+            raise unittest.SkipTest("the iSER tests need root (run.sh)")
+        cls.tgtd = IserTgtd()
+        cls.initiator = Initiator()
+        try:
+            cls.tgtd.start()
+            cls.setup_targets(cls.tgtd)
+        except BaseException:
+            cls.initiator.logout_all()
+            cls.tgtd.stop()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.initiator.logout_all()
+        log = cls.tgtd.read_log()
+        alive = cls.tgtd.proc.poll() is None
+        cls.tgtd.stop()
+        if not alive:
+            raise AssertionError("tgtd died during the tests:\n" + log)
+
+    @classmethod
+    def setup_targets(cls, tgtd):
+        raise NotImplementedError
+
+    @classmethod
+    def open_lu(cls, target):
+        """Log in to target and open its LUN 1, with the power on Unit
+        Attention cleared."""
+        dev = SgDevice(cls.initiator.login(target))
+        for _ in range(3):
+            if dev.command(tur()).status == 0:
+                break
+        return dev
+
+    def assertGood(self, res):
+        self.assertEqual(res.status, 0, res)
+        self.assertEqual(res.host_status, 0, res)
+
+    def assertCheck(self, res, key, asc, ascq=None):
+        self.assertEqual(res.status, 2, res)
+        self.assertIsNotNone(res.sense, res)
+        self.assertEqual(res.sense.key, key, res.sense)
+        self.assertEqual(res.sense.asc, asc, res.sense)
+        if ascq is not None:
+            self.assertEqual(res.sense.ascq, ascq, res.sense)
+
+    def assertDirect(self, res):
+        # Without direct I/O the kernel copies the whole buffer, and
+        # the bytes past the data come from the kernel, not the target.
+        self.assertTrue(res.direct, "SG_IO did not use direct I/O")
+
+    def assertUntouched(self, data):
+        self.assertEqual(data, bytes([FILL]) * len(data))
+
+
+class DiskTest(IserTestCase):
+
+    @classmethod
+    def setup_targets(cls, tgtd):
+        for tid, name in ((1, DISK), (2, DISK_UNSOL), (3, DISK_NOIMM)):
+            img = tgtd.path(f"disk{tid}.img")
+            make_image(img, BLOCKS * BLOCK, lba_pattern)
+            tgtd.new_target(tid, name)
+            tgtd.new_lun(tid, 1, img)
+        tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 2,
+                    "--name", "InitialR2T", "--value", "No")
+        tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 3,
+                    "--name", "ImmediateData", "--value", "No")
+        cls.disk = cls.open_lu(DISK)
+        cls.disk_unsol = cls.open_lu(DISK_UNSOL)
+        cls.disk_noimm = cls.open_lu(DISK_NOIMM)
+
+    @classmethod
+    def tearDownClass(cls):
+        for name in ("disk", "disk_unsol", "disk_noimm"):
+            dev = getattr(cls, name, None)
+            if dev:
+                dev.close()
+        super().tearDownClass()
+
+    # SPC commands
+
+    def test_inquiry(self):
+        res = self.disk.command(inquiry(96), read_len=96)
+        self.assertGood(res)
+        self.assertEqual(res.data[0] & 0x1f, TYPE_DISK)
+        self.assertEqual(res.data[8:16], b"IET     ")
+
+    def test_inquiry_large_edtl(self):
+        # INQUIRY returns less than both the allocation length and the
+        # EDTL. The target must write only the INQUIRY data.
+        res = self.disk.command(inquiry(255), read_len=4096, direct=True)
+        self.assertGood(res)
+        self.assertDirect(res)
+        length = res.data[4] + 5
+        self.assertEqual(len(res.data), length)
+        self.assertEqual(res.resid, 4096 - length)
+        self.assertUntouched(res.buf[length:])
+
+    def test_inquiry_short_allocation_length(self):
+        res = self.disk.command(inquiry(8), read_len=4096, direct=True)
+        self.assertGood(res)
+        self.assertDirect(res)
+        self.assertEqual(len(res.data), 8)
+        self.assertUntouched(res.buf[8:])
+
+    def test_test_unit_ready(self):
+        self.assertGood(self.disk.command(tur()))
+
+    def test_no_stale_data_in_reply(self):
+        # A command that returns no data, sent with a read buffer, must
+        # not return data that an earlier command left in a buffer of
+        # the iSER pool, here data read from another target.
+        for _ in range(8):
+            res = self.disk.command(read10(0, MAX_BLOCKS),
+                                    read_len=MAX_BLOCKS * BLOCK)
+            self.assertGood(res)
+            res = self.disk_unsol.command(tur(), read_len=MAX_BLOCKS * BLOCK,
+                                          direct=True)
+            self.assertGood(res)
+            self.assertDirect(res)
+            # Today tgtd returns EDTL zero bytes for a command without
+            # data. Either way no byte of the read data may show up.
+            self.assertEqual(res.data, bytes(len(res.data)))
+            self.assertUntouched(res.buf[len(res.data):])
+
+    # SBC commands
+
+    def test_read_capacity(self):
+        res = self.disk.command(read_capacity10(), read_len=8)
+        self.assertGood(res)
+        self.assertEqual(res.data, struct.pack(">II", BLOCKS - 1, BLOCK))
+
+    def test_read(self):
+        res = self.disk.command(read10(0, 8), read_len=8 * BLOCK)
+        self.assertGood(res)
+        self.assertEqual(res.data, blocks_of(0, 8))
+
+    def test_read_max_size(self):
+        res = self.disk.command(read10(100, MAX_BLOCKS),
+                                read_len=MAX_BLOCKS * BLOCK, direct=True)
+        self.assertGood(res)
+        self.assertEqual(res.data, blocks_of(100, MAX_BLOCKS))
+
+    def test_read_underflow(self):
+        # EDTL larger than the CDB transfer length.
+        res = self.disk.command(read10(10, 2), read_len=8 * BLOCK,
+                                direct=True)
+        self.assertGood(res)
+        self.assertDirect(res)
+        self.assertEqual(res.data, blocks_of(10, 2))
+        self.assertEqual(res.resid, 6 * BLOCK)
+        self.assertUntouched(res.buf[2 * BLOCK:])
+
+    def test_read_overflow(self):
+        # EDTL smaller than the CDB transfer length. The target sends
+        # EDTL bytes and an overflow residual. Linux passes the
+        # residual on as resid, so SG_IO reports no data, but the buffer
+        # holds what the target sent.
+        res = self.disk.command(read10(10, 2), read_len=BLOCK, direct=True)
+        self.assertGood(res)
+        self.assertDirect(res)
+        self.assertEqual(res.resid, BLOCK)
+        self.assertEqual(res.buf, block_of(10))
+
+    def test_read_out_of_range(self):
+        for cdb in (read10(BLOCKS, 1), read10(BLOCKS - 1, 2)):
+            with self.subTest(cdb=cdb.hex()):
+                res = self.disk.command(cdb, read_len=2 * BLOCK, direct=True)
+                self.assertCheck(res, ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE)
+                self.assertDirect(res)
+                self.assertUntouched(res.buf)
+
+    def test_write_and_read_back(self):
+        lba = WRITE_AREA
+        for seed, (w, r) in enumerate(((write6, read6), (write10, read10),
+                                       (write12, read12),
+                                       (write16, read16))):
+            with self.subTest(opcode=w(0, 1)[0]):
+                data = payload(4, seed)
+                self.assertGood(self.disk.command(w(lba, 4), data=data))
+                res = self.disk.command(r(lba, 4), read_len=len(data))
+                self.assertGood(res)
+                self.assertEqual(res.data, data)
+                lba += 4
+
+    def _large_write(self, dev, seed):
+        lba = WRITE_AREA + 64
+        data = payload(MAX_BLOCKS, seed)        # 512 KiB
+        self.assertGood(dev.command(write10(lba, MAX_BLOCKS), data=data))
+        res = dev.command(read10(lba, MAX_BLOCKS), read_len=len(data))
+        self.assertGood(res)
+        self.assertEqual(res.data, data)
+
+    def test_large_write_r2t(self):
+        # InitialR2T=Yes: the target fetches the data with RDMA READ.
+        self._large_write(self.disk, 10)
+
+    def test_large_write_unsolicited(self):
+        self._large_write(self.disk_unsol, 11)
+
+    def test_large_write_no_immediate_data(self):
+        self._large_write(self.disk_noimm, 12)
+
+    def test_write_out_of_range(self):
+        res = self.disk.command(write10(BLOCKS - 1, 2),
+                                data=payload(2, 13))
+        self.assertCheck(res, ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE)
+
+    def test_parallel_commands(self):
+        # Several threads with their own file descriptor keep many
+        # commands in flight, so the iSER pool buffers are in use at the
+        # same time.
+        errors = []
+
+        def worker(n):
+            try:
+                dev = SgDevice(self.disk.path)
+                try:
+                    lba = WRITE_AREA + 2048 + n * 256
+                    for i in range(16):
+                        data = payload(256, 20 + n)[i:] + \
+                            payload(256, 20 + n)[:i]
+                        res = dev.command(write10(lba, 256), data=data)
+                        if res.status != 0:
+                            errors.append((n, i, "write", res))
+                            return
+                        res = dev.command(read10(lba, 256),
+                                          read_len=len(data))
+                        if res.status != 0 or res.data != data:
+                            errors.append((n, i, "read", res.status))
+                            return
+                        res = dev.command(read10(0, 64), read_len=64 * BLOCK)
+                        if res.data != blocks_of(0, 64):
+                            errors.append((n, i, "pattern", res.status))
+                            return
+                finally:
+                    dev.close()
+            except Exception as e:      # pragma: no cover
+                errors.append((n, repr(e)))
+
+        threads = [threading.Thread(target=worker, args=(n,))
+                   for n in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

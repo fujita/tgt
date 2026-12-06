@@ -77,6 +77,13 @@ test-unit: programs
 test-e2e: programs
 	cd test/e2e && python3 -m unittest discover -p 'test_*.py'
 
+# Tests over iSER (test/iser). They run in a QEMU VM with Soft-RoCE and
+# build tgtd there, so they are not part of "make test". See
+# test/iser/run.sh.
+.PHONY: test-iser
+test-iser:
+	test/iser/run.sh
+
 .PHONY: rpm
 rpm:
 	@./scripts/build-pkg.sh rpm

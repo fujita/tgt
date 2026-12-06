@@ -79,3 +79,35 @@ jobs:
         working-directory: tgt
         run: |
           make test-e2e
+  test_iser:
+    name: test over iSER (QEMU and Soft-RoCE)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: checking out
+        uses: actions/checkout@v7
+        with:
+          path: tgt
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
+      - name: get the image checksums
+        run: |
+          curl -fsSL -o iser-SHA256SUMS \
+            https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS
+      - name: cache the VM image
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/tgt-iser
+          key: tgt-iser-${{ hashFiles('iser-SHA256SUMS') }}
+      - name: iSER test
+        working-directory: tgt
+        run: |
+          make test-iser
