@@ -143,6 +143,27 @@ class DiskTest(TgtTestCase):
         self.assertEqual(len(res.data), 8)
         self.assertUnderflow(res, 88)
 
+    def test_inquiry_short_edtl(self):
+        # The allocation length (96) is larger than the EDTL.
+        s = self.disk()
+        full = s.command(inquiry(96), read_len=96).data
+        n = len(full)
+        # The reply does not fit in the EDTL: overflow.
+        res = s.command(inquiry(96), read_len=8)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:8])
+        self.assertOverflow(res, n - 8)
+        # The reply fits in the EDTL exactly.
+        res = s.command(inquiry(96), read_len=n)
+        self.assertGood(res)
+        self.assertEqual(res.data, full)
+        self.assertNoResidual(res)
+        # The reply is shorter than the EDTL: underflow.
+        res = s.command(inquiry(96), read_len=n + 14)
+        self.assertGood(res)
+        self.assertEqual(res.data, full)
+        self.assertUnderflow(res, 14)
+
     def test_inquiry_vpd(self):
         s = self.disk()
         res = s.command(inquiry(255, evpd=True, page=0x00), read_len=255)

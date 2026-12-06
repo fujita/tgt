@@ -220,6 +220,45 @@ static void test_inquiry_short_allocation_length(void)
 	unit_cmd_free(cmd);
 }
 
+static void test_inquiry_short_edtl(void)
+{
+	uint8_t cdb[6] = {INQUIRY, 0, 0, 0, 96, 0};
+	struct unit_cmd *cmd;
+	uint32_t len;
+
+	cmd = run_read(DISK_TID, cdb, 6, 96);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	len = transfer_len(cmd);
+	unit_cmd_free(cmd);
+
+	/*
+	 * The allocation length is larger than the EDTL. The reply does
+	 * not fit in the EDTL: overflow.
+	 */
+	cmd = run_read(DISK_TID, cdb, 6, 8);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 8);
+	CHECK_EQ(resid(cmd), -(int32_t)(len - 8));
+	CHECK_EQ(cmd->in[0] & 0x1f, TYPE_DISK);
+	/* The additional length is not truncated. */
+	CHECK_EQ(cmd->in[4] + 5, len);
+	unit_cmd_free(cmd);
+
+	/* The reply fits in the EDTL exactly. */
+	cmd = run_read(DISK_TID, cdb, 6, len);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), len);
+	CHECK_EQ(resid(cmd), 0);
+	unit_cmd_free(cmd);
+
+	/* The reply is shorter than the EDTL: underflow. */
+	cmd = run_read(DISK_TID, cdb, 6, len + 14);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), len);
+	CHECK_EQ(resid(cmd), 14);
+	unit_cmd_free(cmd);
+}
+
 static void test_inquiry_vpd(void)
 {
 	uint8_t cdb[6] = {INQUIRY, 1, 0x80, 0, 255, 0};
@@ -781,6 +820,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_tur_with_read_buffer);
 	UNIT_RUN(test_inquiry);
 	UNIT_RUN(test_inquiry_short_allocation_length);
+	UNIT_RUN(test_inquiry_short_edtl);
 	UNIT_RUN(test_inquiry_vpd);
 	UNIT_RUN(test_report_luns);
 	UNIT_RUN(test_request_sense);

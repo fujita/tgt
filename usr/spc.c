@@ -272,7 +272,7 @@ int spc_inquiry(int host_no, struct scsi_cmd *cmd)
 	uint8_t *scb = cmd->scb;
 	int evpd = (scb[1] & INQUIRY_EVPD) ? 1 : 0;
 	int pcode = scb[2];
-	uint32_t alloc_len, avail_len, actual_len;
+	uint32_t alloc_len, avail_len;
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_INVALID_FIELD_IN_CDB;
 	uint8_t devtype = 0;
@@ -284,8 +284,6 @@ int spc_inquiry(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 
 	alloc_len = (uint32_t)get_unaligned_be16(&scb[3]);
-	if (scsi_get_in_edtl(cmd) < alloc_len)
-		goto sense;
 
 	memset(buf, 0, sizeof(buf));
 	data = buf;
@@ -363,9 +361,7 @@ int spc_inquiry(int host_no, struct scsi_cmd *cmd)
 	if (cmd->dev->lun != cmd->dev_id)
 		data[0] = TYPE_NO_LUN;
 
-	actual_len = spc_memcpy(scsi_get_in_buffer(cmd), &alloc_len,
-				data, avail_len);
-	scsi_set_in_resid_by_actual(cmd, actual_len);
+	scsi_set_in_data(cmd, data, min_t(uint32_t, alloc_len, avail_len));
 
 	return SAM_STAT_GOOD;
 sense:
