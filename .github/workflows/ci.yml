@@ -17,17 +17,21 @@ jobs:
         uses: actions/checkout@v7
         with:
           path: tgt
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libibverbs-dev librdmacm-dev
       - name: build
         working-directory: tgt
         run: |
-          make
+          make ISCSI_RDMA=1
   build_alpine:
     name: build on Alpine Linux
     runs-on: ubuntu-26.04
     container: alpine:latest
     steps:
       - name: install build dependencies
-        run: apk add --no-cache build-base linux-headers libaio-dev
+        run: apk add --no-cache build-base linux-headers libaio-dev rdma-core-dev
       - name: checking out
         uses: actions/checkout@v7
         with:
@@ -35,7 +39,7 @@ jobs:
       - name: build
         working-directory: tgt
         run: |
-          make
+          make ISCSI_RDMA=1
   test:
     name: test
     runs-on: ubuntu-26.04
