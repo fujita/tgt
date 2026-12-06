@@ -761,18 +761,37 @@ int spc_mode_sense(int host_no, struct scsi_cmd *cmd)
 	return spc_mode_sense_dev_spec(cmd, 0);
 }
 
-static int report_opcodes_all(struct scsi_cmd *cmd, int rctd,
-			      uint32_t alloc_len)
+/*
+ * Write one command descriptor to p, if p is not NULL. Return its
+ * length.
+ */
+static uint32_t put_command_desc(uint8_t *p, uint8_t opcode, int servactv,
+				 uint16_t sa, int rctd)
 {
-	uint8_t buf[2048], *data;
+	if (p) {
+		p[0] = opcode;
+		put_unaligned_be16(sa, p + 2);
+		/* CTDP and SERVACTV */
+		p[5] = (rctd ? 0x02 : 0) | (servactv ? 0x01 : 0);
+		put_unaligned_be16(get_scsi_command_size(opcode), p + 6);
+		/* command timeouts descriptor: DESCRIPTOR LENGTH is 0x0a */
+		if (rctd)
+			p[9] = 0x0a;
+	}
+	return rctd ? 20 : 8;
+}
+
+/*
+ * Write the command descriptors of all the supported commands to p, if
+ * p is not NULL. Return their length.
+ */
+static uint32_t put_all_command_descs(struct scsi_cmd *cmd, uint8_t *p,
+				      int rctd)
+{
 	struct device_type_operations *ops;
 	struct service_action *service_action;
+	uint32_t len = 0;
 	int i;
-	uint32_t avail_len, actual_len;
-	int cdb_length;
-
-	memset(buf, 0, sizeof(buf));
-	data = &buf[4];
 
 	ops = cmd->dev->dev_type_template.ops;
 	for (i = 0; i < NR_SCSI_OPCODES; i++) {
@@ -782,79 +801,49 @@ static int report_opcodes_all(struct scsi_cmd *cmd, int rctd,
 		if (!is_bs_support_opcode(cmd->dev->bst, i))
 			continue;
 
-		/* this command does not take a service action, so just
-		   report the opcode
-		*/
+		/*
+		 * this command does not take a service action, so just
+		 * report the opcode
+		 */
 		if (!ops[i].service_actions) {
-			*data++ = i;
-
-			/* reserved */
-			data++;
-
-			/* service action */
-			data += 2;
-
-			/* reserved */
-			data++;
-
-			/* flags : no service action, possibly timeout desc */
-			*data++ = rctd ? 0x02 : 0x00;
-
-			/* cdb length */
-			cdb_length = get_scsi_command_size(i);
-			*data++ = (cdb_length >> 8) & 0xff;
-			*data++ = cdb_length & 0xff;
-
-			/* timeout descriptor */
-			if (rctd) {
-				/* length == 0x0a */
-				data[1] = 0x0a;
-
-				data += 12;
-			}
+			len += put_command_desc(p ? p + len : NULL, i, 0, 0,
+						rctd);
 			continue;
 		}
 
 		for (service_action = ops[i].service_actions;
 		     service_action->cmd_perform;
-		     service_action++) {
-			/* opcode */
-			*data++ = i;
-
-			/* reserved */
-			data++;
-
-			/* service action */
-			*data++ = (service_action->service_action >> 8) & 0xff;
-			*data++ = service_action->service_action & 0xff;
-
-			/* reserved */
-			data++;
-
-			/* flags : service action, possibly timeout desc */
-			*data++ = rctd ? 0x03 : 0x01;
-
-			/* cdb length */
-			cdb_length = get_scsi_command_size(i);
-			*data++ = (cdb_length >> 8) & 0xff;
-			*data++ = cdb_length & 0xff;
-
-			/* timeout descriptor */
-			if (rctd) {
-				/* length == 0x0a */
-				data[1] = 0x0a;
-
-				data += 12;
-			}
-		}
+		     service_action++)
+			len += put_command_desc(p ? p + len : NULL, i, 1,
+						service_action->service_action,
+						rctd);
 	}
 
-	avail_len = data - &buf[0];
-	put_unaligned_be32(avail_len-4, &buf[0]);
+	return len;
+}
 
-	actual_len = spc_memcpy(scsi_get_in_buffer(cmd), &alloc_len,
-				buf, avail_len);
-	scsi_set_in_resid_by_actual(cmd, actual_len);
+static int report_opcodes_all(struct scsi_cmd *cmd, int rctd,
+			      uint32_t alloc_len)
+{
+	uint32_t avail_len;
+	uint8_t *buf;
+
+	/* The 4-byte header and the command descriptors */
+	avail_len = 4 + put_all_command_descs(cmd, NULL, rctd);
+
+	buf = zalloc(avail_len);
+	if (!buf) {
+		sense_data_build(cmd, HARDWARE_ERROR, ASC_INTERNAL_TGT_FAILURE);
+		scsi_set_in_resid_by_actual(cmd, 0);
+		return SAM_STAT_CHECK_CONDITION;
+	}
+
+	/* COMMAND DATA LENGTH */
+	put_unaligned_be32(avail_len - 4, buf);
+	put_all_command_descs(cmd, buf + 4, rctd);
+
+	scsi_set_in_data(cmd, buf, min_t(uint32_t, alloc_len, avail_len));
+	free(buf);
 
 	return SAM_STAT_GOOD;
 }
@@ -864,7 +853,7 @@ static int report_opcode_one(struct scsi_cmd *cmd, int rctd, uint8_t opcode,
 {
 	struct device_type_operations *ops;
 	uint8_t buf[256], *data;
-	uint32_t avail_len, actual_len;
+	uint32_t avail_len;
 	int cdb_length;
 
 	ops = cmd->dev->dev_type_template.ops;
@@ -904,9 +893,7 @@ static int report_opcode_one(struct scsi_cmd *cmd, int rctd, uint8_t opcode,
 
 
 	avail_len = data - &buf[0];
-	actual_len = spc_memcpy(scsi_get_in_buffer(cmd), &alloc_len,
-				buf, avail_len);
-	scsi_set_in_resid_by_actual(cmd, actual_len);
+	scsi_set_in_data(cmd, buf, min_t(uint32_t, alloc_len, avail_len));
 
 	return SAM_STAT_GOOD;
 }
@@ -927,8 +914,6 @@ int spc_report_supported_opcodes(int host_no, struct scsi_cmd *cmd)
 	requested_service_action = get_unaligned_be16(&cmd->scb[4]);
 
 	alloc_len = get_unaligned_be32(&cmd->scb[6]);
-	if (scsi_get_in_edtl(cmd) < alloc_len)
-		goto sense;
 
 	rctd = cmd->scb[2] & 0x80;
 

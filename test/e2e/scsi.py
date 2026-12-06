@@ -42,6 +42,13 @@ def report_luns(alloc):
     return struct.pack(">BBBBBBIBB", 0xa0, 0, 0, 0, 0, 0, alloc, 0, 0)
 
 
+def report_opcodes(alloc, options=0, opcode=0, sa=0, rctd=False):
+    """REPORT SUPPORTED OPERATION CODES"""
+    return struct.pack(">BBBBHIBB", 0xa3, 0x0c,
+                       (0x80 if rctd else 0) | options, opcode, sa, alloc,
+                       0, 0)
+
+
 def read_capacity10():
     return bytes([0x25]) + bytes(9)
 

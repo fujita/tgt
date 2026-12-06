@@ -217,6 +217,50 @@ class DiskTest(TgtTestCase):
         self.assertEqual(res.data, full[:16])
         self.assertUnderflow(res, 4096 - 16)
 
+    def test_report_opcodes(self):
+        s = self.disk()
+        res = s.command(report_opcodes(4096), read_len=4096)
+        self.assertGood(res)
+        full = res.data
+        self.assertEqual(struct.unpack_from(">I", full)[0] + 4, len(full))
+        descs = [full[i:i + 8] for i in range(4, len(full), 8)]
+        self.assertIn(bytes([0x28, 0, 0, 0, 0, 0, 0, 10]), descs)
+        self.assertUnderflow(res, 4096 - len(full))
+        # With the command timeouts descriptors, 20 bytes for each.
+        res = s.command(report_opcodes(4096, rctd=True), read_len=4096)
+        self.assertGood(res)
+        self.assertEqual(struct.unpack_from(">I", res.data)[0] + 4,
+                         len(res.data))
+        self.assertEqual(len(res.data) - 4, len(descs) * 20)
+        # One command: READ(10) is supported.
+        res = s.command(report_opcodes(64, options=1, opcode=0x28),
+                        read_len=64)
+        self.assertGood(res)
+        self.assertEqual(res.data[1] & 0x07, 0x03)
+        self.assertEqual(len(res.data), 4 + 10)
+        self.assertUnderflow(res, 64 - 14)
+
+    def test_report_opcodes_short_edtl(self):
+        # The allocation length (4096) is larger than the EDTL.
+        s = self.disk()
+        full = s.command(report_opcodes(4096), read_len=4096).data
+        n = len(full)
+        # The reply does not fit in the EDTL: overflow.
+        res = s.command(report_opcodes(4096), read_len=12)
+        self.assertGood(res)
+        self.assertEqual(res.data, full[:12])
+        self.assertOverflow(res, n - 12)
+        # The reply fits in the EDTL exactly.
+        res = s.command(report_opcodes(4096), read_len=n)
+        self.assertGood(res)
+        self.assertEqual(res.data, full)
+        self.assertNoResidual(res)
+        # The reply is shorter than the EDTL: underflow.
+        res = s.command(report_opcodes(4096), read_len=n + 14)
+        self.assertGood(res)
+        self.assertEqual(res.data, full)
+        self.assertUnderflow(res, 14)
+
     def test_request_sense(self):
         s = self.disk()
         res = s.command(request_sense(252), read_len=252)

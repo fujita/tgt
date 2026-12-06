@@ -331,6 +331,106 @@ static void test_report_luns_short_edtl(void)
 	unit_cmd_free(cmd);
 }
 
+static void rsoc_cdb(uint8_t *cdb, uint8_t options, uint8_t opcode,
+		     uint32_t alloc_len)
+{
+	memset(cdb, 0, 12);
+	cdb[0] = MAINT_PROTOCOL_IN;
+	cdb[1] = MPI_REPORT_SUPPORTED_OPCODES;
+	cdb[2] = options;
+	cdb[3] = opcode;
+	put_be32(cdb + 6, alloc_len);
+}
+
+static void test_report_opcodes(void)
+{
+	uint8_t cdb[12];
+	struct unit_cmd *cmd;
+	uint32_t i, len;
+	int found = 0;
+
+	/* all commands */
+	rsoc_cdb(cdb, 0, 0, 4096);
+	cmd = run_read(DISK_TID, cdb, 12, 4096);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	len = transfer_len(cmd);
+	CHECK_EQ(get_be32(cmd->in) + 4, len);
+	CHECK_EQ(resid(cmd), 4096 - len);
+	for (i = 4; i + 8 <= len; i += 8)
+		if (cmd->in[i] == READ_10 && cmd->in[i + 7] == 10)
+			found = 1;
+	CHECK(found);
+	unit_cmd_free(cmd);
+
+	/* all commands with the command timeouts descriptors */
+	rsoc_cdb(cdb, 0x80, 0, 4096);
+	cmd = run_read(DISK_TID, cdb, 12, 4096);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(get_be32(cmd->in) + 4, transfer_len(cmd));
+	CHECK_EQ((transfer_len(cmd) - 4) % 20, 0);
+	CHECK_EQ(transfer_len(cmd) - 4, (len - 4) / 8 * 20);
+	CHECK_EQ(cmd->in[4 + 5] & 0x02, 0x02);
+	CHECK_EQ(cmd->in[4 + 9], 0x0a);
+	unit_cmd_free(cmd);
+
+	/* one command: READ(10) is supported, its CDB is 10 bytes */
+	rsoc_cdb(cdb, 1, READ_10, 64);
+	cmd = run_read(DISK_TID, cdb, 12, 64);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(cmd->in[1] & 0x07, 0x03);
+	CHECK_EQ(cmd->in[3], 10);
+	CHECK_EQ(transfer_len(cmd), 4 + 10);
+	CHECK_EQ(cmd->in[4], READ_10);
+	unit_cmd_free(cmd);
+}
+
+static void test_report_opcodes_short_edtl(void)
+{
+	uint8_t cdb[12];
+	struct unit_cmd *cmd;
+	uint32_t len;
+
+	rsoc_cdb(cdb, 0, 0, 4096);
+	cmd = run_read(DISK_TID, cdb, 12, 4096);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	len = transfer_len(cmd);
+	unit_cmd_free(cmd);
+
+	/*
+	 * The allocation length is larger than the EDTL. The reply does
+	 * not fit in the EDTL: overflow.
+	 */
+	cmd = run_read(DISK_TID, cdb, 12, 12);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 12);
+	CHECK_EQ(resid(cmd), -(int32_t)(len - 12));
+	/* The command data length is not truncated. */
+	CHECK_EQ(get_be32(cmd->in) + 4, len);
+	unit_cmd_free(cmd);
+
+	/* The reply fits in the EDTL exactly. */
+	cmd = run_read(DISK_TID, cdb, 12, len);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), len);
+	CHECK_EQ(resid(cmd), 0);
+	unit_cmd_free(cmd);
+
+	/* The reply is shorter than the EDTL: underflow. */
+	cmd = run_read(DISK_TID, cdb, 12, len + 14);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), len);
+	CHECK_EQ(resid(cmd), 14);
+	unit_cmd_free(cmd);
+
+	/* one command, the allocation length larger than the EDTL */
+	rsoc_cdb(cdb, 1, READ_10, 64);
+	cmd = run_read(DISK_TID, cdb, 12, 4);
+	CHECK_EQ(cmd->result, SAM_STAT_GOOD);
+	CHECK_EQ(transfer_len(cmd), 4);
+	CHECK_EQ(resid(cmd), -10);
+	unit_cmd_free(cmd);
+}
+
 static void test_request_sense(void)
 {
 	uint8_t cdb[6] = {REQUEST_SENSE, 0, 0, 0, 252, 0};
@@ -959,6 +1059,8 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_inquiry_vpd);
 	UNIT_RUN(test_report_luns);
 	UNIT_RUN(test_report_luns_short_edtl);
+	UNIT_RUN(test_report_opcodes);
+	UNIT_RUN(test_report_opcodes_short_edtl);
 	UNIT_RUN(test_request_sense);
 	UNIT_RUN(test_request_sense_short_edtl);
 	UNIT_RUN(test_mode_sense);
