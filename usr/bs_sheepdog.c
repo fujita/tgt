@@ -1099,6 +1099,27 @@ out:
 	return ret;
 }
 
+static void sd_release_vdi(struct sheepdog_access_info *ai, uint32_t vid,
+			   char *name)
+{
+	struct sheepdog_vdi_req hdr;
+	struct sheepdog_vdi_rsp *rsp = (struct sheepdog_vdi_rsp *)&hdr;
+	unsigned int wlen = 0, rlen = 0;
+	int ret;
+
+	memset(&hdr, 0, sizeof(hdr));
+
+	hdr.opcode = SD_OP_RELEASE_VDI;
+	hdr.type = LOCK_TYPE_SHARED;
+	hdr.vdi_id = vid;
+
+	ret = do_req(ai, (struct sheepdog_req *)&hdr, NULL, &wlen, &rlen);
+
+	if (!ret && rsp->result != SD_RES_SUCCESS &&
+	    rsp->result != SD_RES_VDI_NOT_LOCKED)
+		eprintf("%s, %s", sd_strerror(rsp->result), name);
+}
+
 static int sd_open(struct sheepdog_access_info *ai, char *filename, int flags)
 {
 	int ret = 0, i, len, fd, need_reload = 0;
@@ -1228,8 +1249,10 @@ static int sd_open(struct sheepdog_access_info *ai, char *filename, int flags)
 
 	ret = read_object(ai, (char *)&ai->inode, vid_to_vdi_oid(vid),
 			  0, SD_INODE_SIZE, 0, &need_reload);
-	if (ret)
+	if (ret) {
+		sd_release_vdi(ai, vid, vdi_name);
 		goto out;
+	}
 
 	ret = 0;
 
@@ -1246,22 +1269,7 @@ out:
 
 static void sd_close(struct sheepdog_access_info *ai)
 {
-	struct sheepdog_vdi_req hdr;
-	struct sheepdog_vdi_rsp *rsp = (struct sheepdog_vdi_rsp *)&hdr;
-	unsigned int wlen = 0, rlen = 0;
-	int ret;
-
-	memset(&hdr, 0, sizeof(hdr));
-
-	hdr.opcode = SD_OP_RELEASE_VDI;
-	hdr.type = LOCK_TYPE_SHARED;
-	hdr.vdi_id = ai->inode.vdi_id;
-
-	ret = do_req(ai, (struct sheepdog_req *)&hdr, NULL, &wlen, &rlen);
-
-	if (!ret && rsp->result != SD_RES_SUCCESS &&
-	    rsp->result != SD_RES_VDI_NOT_LOCKED)
-		eprintf("%s, %s", sd_strerror(rsp->result), ai->inode.name);
+	sd_release_vdi(ai, ai->inode.vdi_id, ai->inode.name);
 }
 
 static void set_medium_error(int *result, uint8_t *key, uint16_t *asc)
