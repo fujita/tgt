@@ -604,6 +604,21 @@ class DiskTest(TgtTestCase):
                              "--tid", 6, "--lun", 1, "--params",
                              "thin_provisioning=1")
 
+    def test_bstype_of_other_device_type(self):
+        # These backing stores are only for cd, changer and tape.
+        self.tgtd.new_target(8, "iqn.2026-12.org.tgt.test:disk-bstype")
+        self.addCleanup(self.delete_target, 8)
+        img = self.tgtd.path("disk1.img")
+        for lun, bstype in enumerate(("mmc", "smc", "ssc"), 1):
+            with self.subTest(bstype=bstype):
+                with self.assertRaises(RuntimeError):
+                    self.tgtd.new_lun(8, lun, img, "--bstype", bstype)
+
+    def delete_target(self, tid):
+        self.tgtd.tgtadm("--op", "delete", "--mode", "target", "--tid", tid,
+                         "--force")
+        self.tgtd.tids.remove(tid)
+
     def test_reservation(self):
         a = self.disk()
         b = self.disk()

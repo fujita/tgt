@@ -154,6 +154,12 @@ struct device_type_operations {
 
 struct device_type_template {
 	unsigned char type;
+	/*
+	 * If set, a logical unit of this type always uses the backing
+	 * store of this name, and no other device type can use it.
+	 * Otherwise the backing store is chosen with --bstype.
+	 */
+	const char *bs_name;
 
 	tgtadm_err (*lu_init)(struct scsi_lu *lu);
 	void (*lu_exit)(struct scsi_lu *lu);

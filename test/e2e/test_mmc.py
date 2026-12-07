@@ -9,6 +9,8 @@ from harness import TgtTestCase, make_image, lba_pattern
 from scsi import *
 
 CD = "iqn.2026-12.org.tgt.test:cd"
+# A CD created with a bstype that MMC does not use.
+CD_NULL = "iqn.2026-12.org.tgt.test:cd-null"
 BLOCK = 2048
 BLOCKS = 512
 
@@ -25,12 +27,26 @@ class MmcTest(TgtTestCase):
         make_image(img, BLOCKS * BLOCK, lambda n: lba_pattern(n, BLOCK))
         tgtd.new_target(1, CD)
         tgtd.new_lun(1, 1, img, "--device-type", "cd")
+        tgtd.new_target(2, CD_NULL)
+        tgtd.new_lun(2, 1, img, "--device-type", "cd", "--bstype", "null")
 
-    def cd(self):
-        s = self.session(CD)
+    def cd(self, target=CD):
+        s = self.session(target)
         res = s.command(tur())
         self.assertCheck(res, UNIT_ATTENTION, ASC_POWER_ON_RESET)
         return s
+
+    def test_bstype_is_fixed(self):
+        # MMC always uses the mmc backing store, so --bstype null is
+        # replaced and the LU reads the image.
+        out = self.tgtd.tgtadm("--op", "show", "--mode", "target")
+        target = out.split("Target 2: ", 1)[1]
+        lun1 = target.split("LUN: 1\n", 1)[1]
+        self.assertIn("Backing store type: mmc\n", lun1)
+        s = self.cd(CD_NULL)
+        res = s.command(read10(3, 2), read_len=2 * BLOCK)
+        self.assertGood(res)
+        self.assertEqual(res.data, blocks_of(3, 2))
 
     def test_inquiry(self):
         s = self.cd()

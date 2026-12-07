@@ -196,6 +196,7 @@ static tgtadm_err ssc_lu_init(struct scsi_lu *lu)
 
 static struct device_type_template ssc_template = {
 	.type		= TYPE_TAPE,
+	.bs_name	= "ssc",
 	.lu_init	= ssc_lu_init,
 	.lu_config	= spc_lu_config,
 	.lu_online	= spc_lu_online,

@@ -2196,7 +2196,6 @@ static int mmc_mode_sense(int host_no, struct scsi_cmd *cmd)
 
 static tgtadm_err mmc_lu_init(struct scsi_lu *lu)
 {
-	struct backingstore_template *bst;
 	struct mmc_info *mmc;
 
 	mmc = zalloc(sizeof(struct mmc_info));
@@ -2207,14 +2206,6 @@ static tgtadm_err mmc_lu_init(struct scsi_lu *lu)
 
 	if (spc_lu_init(lu))
 		return TGTADM_NOMEM;
-
-	/* MMC devices always use mmc backingstore */
-	bst = get_backingstore_template("mmc");
-	if (!bst) {
-		eprintf("failed to find bstype, mmc\n");
-		return TGTADM_INVALID_REQUEST;
-	}
-	lu->bst = bst;
 
 	strncpy(lu->attrs.product_id, "VIRTUAL-CDROM",
 		sizeof(lu->attrs.product_id));
@@ -2299,6 +2290,7 @@ static tgtadm_err mmc_lu_online(struct scsi_lu *lu)
 
 static struct device_type_template mmc_template = {
 	.type		= TYPE_MMC,
+	.bs_name	= "mmc",
 	.lu_init	= mmc_lu_init,
 	.lu_config	= spc_lu_config,
 	.lu_online	= mmc_lu_online,

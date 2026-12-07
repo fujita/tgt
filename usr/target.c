@@ -63,6 +63,18 @@ static struct device_type_template *device_type_lookup(int type)
 	return NULL;
 }
 
+/* Whether a device type uses bst as its fixed backing store. */
+static bool bst_is_fixed(struct backingstore_template *bst)
+{
+	struct device_type_template *t;
+
+	list_for_each_entry(t, &device_type_list, device_type_siblings) {
+		if (t->bs_name && !strcmp(t->bs_name, bst->bs_name))
+			return true;
+	}
+	return false;
+}
+
 static LIST_HEAD(target_list);
 
 static struct target *target_lookup(int tid)
@@ -582,6 +594,37 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	} else
 		bst = get_backingstore_template("null");
 
+	t = device_type_lookup(dev_type);
+	if (!t) {
+		eprintf("Unknown device type %d\n", dev_type);
+		adm_err = TGTADM_INVALID_REQUEST;
+		goto out;
+	}
+
+	if (t->bs_name) {
+		struct backingstore_template *fixed;
+
+		fixed = get_backingstore_template(t->bs_name);
+		if (!fixed) {
+			eprintf("failed to find bstype, %s\n", t->bs_name);
+			adm_err = TGTADM_INVALID_REQUEST;
+			goto out;
+		}
+		/*
+		 * tgt-admin gives the bstype of a target to all its
+		 * logical units, so do not fail here.
+		 */
+		if (bstype && bst != fixed)
+			eprintf("this device type uses bstype %s, not %s\n",
+				fixed->bs_name, bst->bs_name);
+		bst = fixed;
+	} else if (bst_is_fixed(bst)) {
+		eprintf("bstype %s is only for another device type\n",
+			bst->bs_name);
+		adm_err = TGTADM_INVALID_REQUEST;
+		goto out;
+	}
+
 	if ((!strncmp(bst->bs_name, "bsg", 3) ||
 	     !strncmp(bst->bs_name, "sg", 2)) &&
 	    dev_type != TYPE_PT) {
@@ -613,13 +656,6 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 			open_flags_to_str(strflags,
 			(bst->bs_oflags_supported & lu_bsoflags) ^ lu_bsoflags),
 			bst->bs_name);
-		adm_err = TGTADM_INVALID_REQUEST;
-		goto out;
-	}
-
-	t = device_type_lookup(dev_type);
-	if (!t) {
-		eprintf("Unknown device type %d\n", dev_type);
 		adm_err = TGTADM_INVALID_REQUEST;
 		goto out;
 	}

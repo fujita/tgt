@@ -505,7 +505,6 @@ sense:
 
 static tgtadm_err smc_lu_init(struct scsi_lu *lu)
 {
-	struct backingstore_template *bst;
 	struct smc_info *smc;
 	tgtadm_err adm_err;
 
@@ -517,14 +516,6 @@ static tgtadm_err smc_lu_init(struct scsi_lu *lu)
 
 	if (spc_lu_init(lu))
 		return TGTADM_NOMEM;
-
-	/* SMC devices always use smc backingstore */
-	bst = get_backingstore_template("smc");
-	if (!bst) {
-		eprintf("failed to find bstype, smc\n");
-		return TGTADM_INVALID_REQUEST;
-	}
-	lu->bst = bst;
 
 	strncpy(lu->attrs.product_id, "VIRTUAL-CHANGER",
 						sizeof(lu->attrs.product_id));
@@ -858,6 +849,7 @@ static tgtadm_err smc_lu_config(struct scsi_lu *lu, char *params)
 
 struct device_type_template smc_template = {
 	.type		= TYPE_MEDIUM_CHANGER,
+	.bs_name	= "smc",
 	.lu_init	= smc_lu_init,
 	.lu_exit 	= smc_lu_exit,
 	.lu_online	= spc_lu_online,
