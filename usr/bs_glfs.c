@@ -306,10 +306,18 @@ verify:
 	}
 }
 
-static void parse_imagepath(char *image, char **server, char **vol, char **path)
+/*
+ * Split a copy of image into its parts. The caller frees the returned
+ * copy after it has finished with them.
+ */
+static char *parse_imagepath(char *image, char **server, char **vol,
+			     char **path)
 {
 	char *origp = strdup(image);
 	char *p, *sep;
+
+	if (!origp)
+		return NULL;
 
 	p = origp;
 	sep = strchr(p, '@');
@@ -317,76 +325,77 @@ static void parse_imagepath(char *image, char **server, char **vol, char **path)
 		*server = "";
 	} else {
 		*sep = '\0';
-		*server = strdup(p);
+		*server = p;
 		p = sep + 1;
 	}
 	sep = strchr(p, ':');
 	if (sep == NULL) {
 		*vol = "";
 	} else {
-		*vol = strdup(sep + 1);
+		*vol = sep + 1;
 		*sep = '\0';
 	}
 
 	/* p points to path\0 */
-	*path = strdup(p);
-	free(origp);
+	*path = p;
+	return origp;
 }
 
 static int bs_glfs_open(struct scsi_lu *lu, char *image, int *fd,
 			uint64_t *size)
 {
-	int ret = 0;
+	char *origp;
 	char *servername;
 	char *volname;
 	char *pathname;
 	int bsoflags = ALLOWED_BSOFLAGS;
-	glfs_t *fs = 0;
+	glfs_t *fs;
+	glfs_fd_t *gfd;
+	struct stat st;
+	int ret;
 
-	parse_imagepath(image, &volname, &pathname, &servername);
+	origp = parse_imagepath(image, &volname, &pathname, &servername);
+	if (!origp)
+		return -ENOMEM;
 
-	if (volname && servername && pathname) {
-		glfs_fd_t *gfd = NULL;
-		struct stat st;
+	fs = glfs_new(volname);
+	if (!fs)
+		goto free_path;
 
-		fs = glfs_new(volname);
-		if (!fs)
-			goto fail;
+	ret = glfs_set_volfile_server(fs, "tcp", servername, GLUSTER_PORT);
 
-		ret = glfs_set_volfile_server(fs, "tcp", servername,
-						GLUSTER_PORT);
+	ret = glfs_init(fs);
+	if (ret)
+		goto fini;
 
-		ret = glfs_init(fs);
-		if (ret)
-			goto fail;
+	if (lu->bsoflags)
+		bsoflags = lu->bsoflags;
 
-		GFSP(lu)->fs = fs;
+	gfd = glfs_open(fs, pathname, bsoflags);
+	if (gfd == NULL)
+		goto fini;
 
-		if (lu->bsoflags)
-			bsoflags = lu->bsoflags;
+	ret = glfs_lstat(fs, pathname, &st);
+	if (ret)
+		goto close_gfd;
 
-		gfd = glfs_open(fs, pathname, bsoflags);
-		if (gfd == NULL)
-			goto fail;
+	GFSP(lu)->fs = fs;
+	GFSP(lu)->gfd = gfd;
 
-		ret = glfs_lstat(fs, pathname, &st);
-		if (ret)
-			goto fail;
+	*size = (long) st.st_size;
 
-		GFSP(lu)->gfd = gfd;
+	if (GFSP(lu)->logfile)
+		glfs_set_logging(fs, GFSP(lu)->logfile, GFSP(lu)->loglevel);
 
-		*size = (long) st.st_size;
+	free(origp);
+	return 0;
 
-		if (GFSP(lu)->logfile)
-			glfs_set_logging(fs, GFSP(lu)->logfile,
-					GFSP(lu)->loglevel);
-
-		return 0;
-	}
-fail:
-	if (fs)
-		glfs_fini(fs);
-
+close_gfd:
+	glfs_close(gfd);
+fini:
+	glfs_fini(fs);
+free_path:
+	free(origp);
 	return -EIO;
 }
 
