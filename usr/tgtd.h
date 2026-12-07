@@ -7,6 +7,7 @@
 #include "log.h"
 #include "scsi_cmnd.h"
 #include "tgtadm_error.h"
+#include "util.h"
 
 #ifdef USE_SYSTEMD
 #include <systemd/sd-daemon.h>
@@ -38,8 +39,6 @@ struct concat_buf;
 #define _TAB2 _TAB1 _TAB1
 #define _TAB3 _TAB1 _TAB1 _TAB1
 #define _TAB4 _TAB2 _TAB2
-
-#define dtype_priv(lu) (lu)->xxc_p
 
 enum tgt_system_state {
 	TGT_SYSTEM_OFFLINE = 1,
@@ -160,6 +159,11 @@ struct device_type_template {
 	 * Otherwise the backing store is chosen with --bstype.
 	 */
 	const char *bs_name;
+	/*
+	 * The size of the private data of this device type. It is
+	 * allocated with the logical unit; see dtype_priv().
+	 */
+	int lu_datasize;
 
 	tgtadm_err (*lu_init)(struct scsi_lu *lu);
 	void (*lu_exit)(struct scsi_lu *lu);
@@ -240,6 +244,46 @@ struct registration {
 	uint8_t pr_type;
 };
 
+/*
+ * tgt_device_create() allocates a logical unit, the private data of its
+ * device type and the private data of its backing store in one block:
+ *
+ *  lu ----------> +------------------------------------+
+ *                 | struct scsi_lu                     |
+ *  dtype_priv --> +------------------------------------+ lu + 1
+ *                 | private data of the device type    |
+ *                 | (dev_type_template.lu_datasize)    |
+ *                 +------------------------------------+
+ *                 | padding                            |
+ *  bs_priv -----> +------------------------------------+
+ *                 | private data of the backing store  |
+ *                 | (bst->bs_datasize)                 |
+ *                 +------------------------------------+
+ *
+ * Both private data areas start at a multiple of the alignment of
+ * struct scsi_lu, so they are aligned for any type that struct scsi_lu
+ * itself contains (pointers and uint64_t).
+ *
+ * The private data of the device type is struct mmc_info for mmc and
+ * struct smc_info for smc. Other device types have none.
+ *
+ * The private data of the backing store is:
+ *
+ *   rdwr, mmc, smc  struct bs_thread_info
+ *   ssc             struct bs_ssc_info (struct bs_thread_info, then
+ *                   struct ssc_info)
+ *   rbd             struct bs_thread_info, then struct active_rbd
+ *   glfs            struct bs_thread_info, then struct active_glfs
+ *   sheepdog        struct bs_thread_info, then
+ *                   struct sheepdog_access_info
+ *   aio             struct bs_aio_info
+ *   null, sg, bsg   none
+ *
+ * A backing store that uses worker threads puts struct bs_thread_info
+ * first, because bs_thread_cmd_submit() finds it with BS_THREAD_I().
+ *
+ * All of it is freed with the logical unit.
+ */
 struct scsi_lu {
 	int fd;
 	uint64_t addr; /* persistent mapped address */
@@ -282,10 +326,6 @@ struct scsi_lu {
 	uint32_t prgeneration;
 	struct registration *pr_holder;
 
-	/* A pointer for each modules private use.
-	 * Currently used by ssc, smc and mmc modules.
-	 */
-	void *xxc_p;
 	/*
 	 * Used internally for usr/target.c:target_cmd_perform() and with
 	 * passthrough CMD processing with
@@ -298,6 +338,20 @@ struct scsi_lu {
 	 */
 	void (*cmd_done)(struct target *, struct scsi_cmd *);
 };
+
+/* The private data of the device type of a logical unit. */
+static inline void *dtype_priv(struct scsi_lu *lu)
+{
+	return lu + 1;
+}
+
+/* The private data of the backing store of a logical unit. */
+static inline void *bs_priv(struct scsi_lu *lu)
+{
+	return (char *)(lu + 1) +
+		ALIGN(lu->dev_type_template.lu_datasize,
+		      __alignof__(struct scsi_lu));
+}
 
 /*
  * A logical unit is read-only when the admin set it read-only or when

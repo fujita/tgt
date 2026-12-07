@@ -53,11 +53,7 @@ struct active_rbd {
 };
 
 /* active_rbd is allocated just after the bs_thread_info */
-#define RBDP(lu)	((struct active_rbd *) \
-				((char *)lu + \
-				sizeof(struct scsi_lu) + \
-				sizeof(struct bs_thread_info)) \
-			)
+#define RBDP(lu)	((struct active_rbd *)(BS_THREAD_I(lu) + 1))
 
 /*
  * Split a copy of path into pool, image and snap. The caller frees the

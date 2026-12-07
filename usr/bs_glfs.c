@@ -57,11 +57,7 @@ struct active_glfs {
 
 #define GLUSTER_PORT 24007
 
-#define GFSP(lu)	((struct active_glfs *) \
-				((char *)lu + \
-				sizeof(struct scsi_lu) + \
-				sizeof(struct bs_thread_info)) \
-			)
+#define GFSP(lu)	((struct active_glfs *)(BS_THREAD_I(lu) + 1))
 
 static void set_medium_error(int *result, uint8_t *key, uint16_t *asc)
 {

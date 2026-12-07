@@ -660,7 +660,10 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 		goto out;
 	}
 
-	lu = zalloc(sizeof(*lu) + bst->bs_datasize);
+	/* See the comment above struct scsi_lu for the layout. */
+	lu = zalloc(sizeof(*lu) +
+		    ALIGN(t->lu_datasize, __alignof__(struct scsi_lu)) +
+		    bst->bs_datasize);
 	if (!lu) {
 		adm_err = TGTADM_NOMEM;
 		goto out;

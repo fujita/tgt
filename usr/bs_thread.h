@@ -16,7 +16,7 @@ struct bs_thread_info {
 
 static inline struct bs_thread_info *BS_THREAD_I(struct scsi_lu *lu)
 {
-	return (struct bs_thread_info *) ((char *)lu + sizeof(*lu));
+	return bs_priv(lu);
 }
 
 extern tgtadm_err bs_thread_open(struct bs_thread_info *info, request_func_t *rfn,

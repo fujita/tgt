@@ -505,14 +505,8 @@ sense:
 
 static tgtadm_err smc_lu_init(struct scsi_lu *lu)
 {
-	struct smc_info *smc;
+	struct smc_info *smc = dtype_priv(lu);
 	tgtadm_err adm_err;
-
-	smc = zalloc(sizeof(struct smc_info));
-	if (smc)
-		dtype_priv(lu) = smc;
-	else
-		return TGTADM_NOMEM;
 
 	if (spc_lu_init(lu))
 		return TGTADM_NOMEM;
@@ -550,11 +544,7 @@ static tgtadm_err smc_lu_init(struct scsi_lu *lu)
 
 static void smc_lu_exit(struct scsi_lu *lu)
 {
-	struct smc_info *smc = dtype_priv(lu);
-
 	dprintf("Medium Changer shutdown() called\n");
-
-	free(smc);
 }
 
 static tgtadm_err slot_insert(struct list_head *head, int element_type, int address)
@@ -850,6 +840,7 @@ static tgtadm_err smc_lu_config(struct scsi_lu *lu, char *params)
 struct device_type_template smc_template = {
 	.type		= TYPE_MEDIUM_CHANGER,
 	.bs_name	= "smc",
+	.lu_datasize	= sizeof(struct smc_info),
 	.lu_init	= smc_lu_init,
 	.lu_exit 	= smc_lu_exit,
 	.lu_online	= spc_lu_online,

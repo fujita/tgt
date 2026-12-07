@@ -68,7 +68,7 @@ static struct list_head bs_aio_dev_list = LIST_HEAD_INIT(bs_aio_dev_list);
 
 static inline struct bs_aio_info *BS_AIO_I(struct scsi_lu *lu)
 {
-	return (struct bs_aio_info *) ((char *)lu + sizeof(*lu));
+	return bs_priv(lu);
 }
 
 static void bs_aio_iocb_prep(struct bs_aio_info *info, int idx,

@@ -2196,14 +2196,6 @@ static int mmc_mode_sense(int host_no, struct scsi_cmd *cmd)
 
 static tgtadm_err mmc_lu_init(struct scsi_lu *lu)
 {
-	struct mmc_info *mmc;
-
-	mmc = zalloc(sizeof(struct mmc_info));
-	if (!mmc)
-		return TGTADM_NOMEM;
-
-	lu->xxc_p = mmc;
-
 	if (spc_lu_init(lu))
 		return TGTADM_NOMEM;
 
@@ -2291,6 +2283,7 @@ static tgtadm_err mmc_lu_online(struct scsi_lu *lu)
 static struct device_type_template mmc_template = {
 	.type		= TYPE_MMC,
 	.bs_name	= "mmc",
+	.lu_datasize	= sizeof(struct mmc_info),
 	.lu_init	= mmc_lu_init,
 	.lu_config	= spc_lu_config,
 	.lu_online	= mmc_lu_online,
