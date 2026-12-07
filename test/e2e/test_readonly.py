@@ -5,6 +5,7 @@
 # for reading) and the physical block size.
 
 import os
+import struct
 import unittest
 
 from harness import TgtTestCase, make_image
@@ -26,13 +27,13 @@ class ReadonlyTest(TgtTestCase):
         os.chmod(tgtd.path("none.img"), 0o000)
         cls.tid = 0
 
-    def new_lu(self, img):
+    def new_lu(self, img, *extra):
         """Make a target with LUN 1 on img; return its tid."""
         type(self).tid += 1
         tid = self.tid
         self.tgtd.new_target(tid, IQN + str(tid))
         self.tgtd.new_lun(tid, 1, self.tgtd.path(img),
-                          "--bstype", self.BSTYPE)
+                          "--bstype", self.BSTYPE, *extra)
         return tid
 
     def update(self, tid, params):
@@ -133,11 +134,14 @@ class ReadonlyTest(TgtTestCase):
             self.update(tid, "bogus=1,readonly=1")
         self.assertWritable(tid, True)
 
-    def lbppbe(self, tid):
+    def lbppbe(self, tid, block_length=512):
         s = self.session(IQN + str(tid))
         res = self.command(s, read_capacity16(32), read_len=32)
         self.assertGood(res)
         s.close()
+        # LOGICAL BLOCK LENGTH IN BYTES
+        self.assertEqual(struct.unpack_from(">I", res.data, 8)[0],
+                         block_length)
         return res.data[13] & 0x0f
 
     def test_lbppbe_from_file(self):
@@ -148,6 +152,16 @@ class ReadonlyTest(TgtTestCase):
         self.assertEqual(self.lbppbe(tid), expected)
         self.change_path(tid, "ro.img")
         self.assertEqual(self.lbppbe(tid), expected)
+
+    def test_lbppbe_with_blocksize(self):
+        # The physical block size is compared with the logical block
+        # size that --blocksize gives.
+        blksize = os.stat(self.tgtd.path("rw.img")).st_blksize
+        expected = max(blksize // 4096, 1).bit_length() - 1
+        tid = self.new_lu("rw.img", "--blocksize", "4096")
+        self.assertEqual(self.lbppbe(tid, 4096), expected)
+        self.change_path(tid, "ro.img")
+        self.assertEqual(self.lbppbe(tid, 4096), expected)
 
     def test_admin_lbppbe_is_kept(self):
         tid = self.new_lu("rw.img")
