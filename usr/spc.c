@@ -2017,7 +2017,8 @@ tgtadm_err lu_config(struct scsi_lu *lu, char *params, match_fn_t *fn)
 	if (params && !strncmp("targetOps", params, 9))
 		params = params + 10;
 
-	while ((p = strsep(&params, ",")) != NULL) {
+	/* Stop at the first error, so later parameters cannot hide it. */
+	while (!adm_err && (p = strsep(&params, ",")) != NULL) {
 		substring_t args[MAX_OPT_ARGS];
 		int token;
 

@@ -118,6 +118,20 @@ class ReadonlyTest(TgtTestCase):
         self.update(tid, "online=1")
         self.assertWritable(tid, False)
 
+    def test_error_is_not_hidden_by_later_params(self):
+        tid = self.new_lu("ro.img")
+        with self.assertRaises(RuntimeError):
+            self.update(tid, "readonly=0,online=1")
+        tid = self.new_lu("rw.img")
+        with self.assertRaises(RuntimeError):
+            self.update(tid, "bogus=1,online=1")
+
+    def test_params_after_error_are_not_applied(self):
+        tid = self.new_lu("rw.img")
+        with self.assertRaises(RuntimeError):
+            self.update(tid, "bogus=1,readonly=1")
+        self.assertWritable(tid, True)
+
     def test_failed_open_does_not_change_state(self):
         # The read-only open fails too, so the LU stays writable.
         tid = self.new_lu("rw.img")

@@ -23,6 +23,8 @@ DRIVE = 1
 SLOT_GOOD = 1024
 SLOT_BROKEN = 1025
 SLOT_MISSING = 1026
+# A slot that the tests leave empty.
+SLOT_EMPTY = 1027
 
 
 class ChangerTest(TgtTestCase):
@@ -53,7 +55,7 @@ class ChangerTest(TgtTestCase):
                 f"element_type=4,start_address={DRIVE},quantity=1",
                 f"element_type=4,address={DRIVE},tid=1,lun={DRIVE_LUN}",
                 f"element_type=1,start_address={TRANSPORT},quantity=1",
-                f"element_type=2,start_address={SLOT_GOOD},quantity=3",
+                f"element_type=2,start_address={SLOT_GOOD},quantity=4",
                 f"element_type=2,address={SLOT_GOOD},barcode=GOOD01,sides=1",
                 f"element_type=2,address={SLOT_BROKEN},barcode=BROKEN,"
                 "sides=1",
@@ -149,6 +151,16 @@ class ChangerTest(TgtTestCase):
                          (True, "GOOD01"))
         self.assertFalse(self.element(s, ELEMENT_STORAGE, SLOT_GOOD)[0])
 
+
+    def test_config_error_stops_slot_update(self):
+        # The unknown parameter fails, so the slot is not changed.
+        with self.assertRaises(RuntimeError):
+            self.update(self.tgtd, CHANGER_LUN,
+                        f"bogus=1,element_type=2,address={SLOT_EMPTY},"
+                        "barcode=NEW,sides=1")
+        s = self.changer()
+        self.assertEqual(self.element(s, ELEMENT_STORAGE, SLOT_EMPTY),
+                         (False, ""))
 
 if __name__ == "__main__":
     unittest.main()

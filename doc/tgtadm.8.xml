@@ -242,6 +242,11 @@ tgtadm --lld iscsi --op new --mode logicalunit --tid 1 \
           <para>
 	    Sets/changes the value of one or more logical unit parameters.
           </para>
+          <para>
+	    The parameters are applied in order. At the first error, tgtadm
+	    stops and returns the error. The parameters before it stay
+	    applied, and the parameters after it are not applied.
+          </para>
         </listitem>
       </varlistentry>
 
