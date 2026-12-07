@@ -503,13 +503,11 @@ sense:
 	return SAM_STAT_CHECK_CONDITION;
 }
 
-static tgtadm_err smc_lu_init(struct scsi_lu *lu)
+static void smc_lu_init(struct scsi_lu *lu)
 {
 	struct smc_info *smc = dtype_priv(lu);
-	tgtadm_err adm_err;
 
-	if (spc_lu_init(lu))
-		return TGTADM_NOMEM;
+	spc_lu_init(lu);
 
 	strncpy(lu->attrs.product_id, "VIRTUAL-CHANGER",
 						sizeof(lu->attrs.product_id));
@@ -536,10 +534,8 @@ static tgtadm_err smc_lu_init(struct scsi_lu *lu)
 
 	INIT_LIST_HEAD(&smc->slots);
 
-	adm_err = lu->dev_type_template.lu_online(lu); /* Library will now report as Online */
+	lu->dev_type_template.lu_online(lu); /* Library will now report as Online */
 	lu->attrs.removable = 1; /* Default to removable media */
-
-	return adm_err;
 }
 
 static void smc_lu_exit(struct scsi_lu *lu)

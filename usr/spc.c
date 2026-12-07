@@ -2126,7 +2126,7 @@ static void init_vpd(struct scsi_lu *lu, uint8_t pcode, struct vpd *vpd,
 	lu->attrs.lu_vpd[PCODE_OFFSET(pcode)] = vpd;
 }
 
-int spc_lu_init(struct scsi_lu *lu)
+void spc_lu_init(struct scsi_lu *lu)
 {
 	struct vpd **lu_vpd = lu->attrs.lu_vpd;
 	struct lu_vpd_pages *v = &lu->attrs.vpd_pages;
@@ -2172,8 +2172,6 @@ int spc_lu_init(struct scsi_lu *lu)
 	lu_vpd[PCODE_OFFSET(0xb2)]->vpd_update(lu, NULL);
 
 	lu->dev_type_template.lu_offline(lu);
-
-	return 0;
 }
 
 void spc_lu_exit(struct scsi_lu *lu)

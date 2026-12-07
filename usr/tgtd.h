@@ -188,7 +188,7 @@ struct device_type_template {
 	 */
 	int lu_datasize;
 
-	tgtadm_err (*lu_init)(struct scsi_lu *lu);
+	void (*lu_init)(struct scsi_lu *lu);
 	void (*lu_exit)(struct scsi_lu *lu);
 	tgtadm_err (*lu_config)(struct scsi_lu *lu, char *args);
 	tgtadm_err (*lu_online)(struct scsi_lu *lu);

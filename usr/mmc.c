@@ -2194,10 +2194,9 @@ static int mmc_mode_sense(int host_no, struct scsi_cmd *cmd)
 	return spc_mode_sense(host_no, cmd);
 }
 
-static tgtadm_err mmc_lu_init(struct scsi_lu *lu)
+static void mmc_lu_init(struct scsi_lu *lu)
 {
-	if (spc_lu_init(lu))
-		return TGTADM_NOMEM;
+	spc_lu_init(lu);
 
 	strncpy(lu->attrs.product_id, "VIRTUAL-CDROM",
 		sizeof(lu->attrs.product_id));
@@ -2251,7 +2250,6 @@ static tgtadm_err mmc_lu_init(struct scsi_lu *lu)
 			  "0x10:0:0x96:0:0:0:0:0:0:0:0:0:0:0:0:0:0:"
 			  "0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:"
 			  "0:0");
-	return TGTADM_SUCCESS;
 }
 
 static tgtadm_err mmc_lu_online(struct scsi_lu *lu)

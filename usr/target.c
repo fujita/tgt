@@ -706,11 +706,8 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 		}
 	}
 
-	if (lu->dev_type_template.lu_init) {
-		adm_err = lu->dev_type_template.lu_init(lu);
-		if (adm_err)
-			goto fail_lu_init;
-	}
+	if (lu->dev_type_template.lu_init)
+		lu->dev_type_template.lu_init(lu);
 
 	if (lu->bst->bs_init) {
 		if (bsopts)

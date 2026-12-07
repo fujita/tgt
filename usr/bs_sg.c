@@ -480,12 +480,9 @@ static void bs_sg_close(struct scsi_lu *lu)
 	close(lu->fd);
 }
 
-static tgtadm_err bs_sg_lu_init(struct scsi_lu *lu)
+static void bs_sg_lu_init(struct scsi_lu *lu)
 {
-	if (spc_lu_init(lu))
-		return TGTADM_NOMEM;
-
-	return TGTADM_SUCCESS;
+	spc_lu_init(lu);
 }
 
 static struct backingstore_template sg_bst = {

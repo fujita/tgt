@@ -650,13 +650,12 @@ sense:
 	return SAM_STAT_CHECK_CONDITION;
 }
 
-static tgtadm_err sbc_lu_init(struct scsi_lu *lu)
+static void sbc_lu_init(struct scsi_lu *lu)
 {
 	uint64_t size;
 	uint8_t *data;
 
-	if (spc_lu_init(lu))
-		return TGTADM_NOMEM;
+	spc_lu_init(lu);
 
 	strncpy(lu->attrs.product_id, "VIRTUAL-DISK", sizeof(lu->attrs.product_id));
 	lu->attrs.version_desc[0] = 0x04C0; /* SBC-3 no version claimed */
@@ -703,8 +702,6 @@ static tgtadm_err sbc_lu_init(struct scsi_lu *lu)
 
 	/* Informational Exceptions Control page */
 	add_mode_page(lu, "0x1c:0:10:8:0:0:0:0:0:0:0:0:0");
-
-	return TGTADM_SUCCESS;
 }
 
 static struct device_type_template sbc_template = {

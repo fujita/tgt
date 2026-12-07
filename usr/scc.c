@@ -36,10 +36,9 @@
 #include "tgtadm_error.h"
 #include "spc.h"
 
-static tgtadm_err scc_lu_init(struct scsi_lu *lu)
+static void scc_lu_init(struct scsi_lu *lu)
 {
-	if (spc_lu_init(lu))
-		return TGTADM_NOMEM;
+	spc_lu_init(lu);
 
 	strncpy(lu->attrs.product_id, "Controller",
 		sizeof(lu->attrs.product_id));
@@ -48,8 +47,6 @@ static tgtadm_err scc_lu_init(struct scsi_lu *lu)
 	lu->attrs.version_desc[2] = 0x01fb; /* SCC-2 */
 
 	lu->dev_type_template.lu_online(lu);
-
-	return TGTADM_SUCCESS;
 }
 
 static struct device_type_template scc_template = {
