@@ -436,9 +436,16 @@ static void iser_login_start(struct iscsi_connection *iscsi_conn,
 		iscsi_conn->state = STATE_EXIT;
 		return;
 	}
-	iscsi_conn->initiator = strdup(name);
-
 	alias = iser_text_key_find(req_data, req_datasize, "InitiatorAlias");
+	if (!iscsi_initiator_text_valid(name) ||
+	    (alias && !iscsi_initiator_text_valid(alias))) {
+		rsp_bhs->status_class = ISCSI_STATUS_CLS_INITIATOR_ERR;
+		rsp_bhs->status_detail = ISCSI_LOGIN_STATUS_INIT_ERR;
+		iscsi_conn->state = STATE_EXIT;
+		return;
+	}
+
+	iscsi_conn->initiator = strdup(name);
 	if (alias)
 		iscsi_conn->initiator_alias = strdup(alias);
 

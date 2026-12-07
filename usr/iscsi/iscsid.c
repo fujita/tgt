@@ -441,6 +441,21 @@ static int text_check_param(struct iscsi_connection *conn)
 	return cnt;
 }
 
+/*
+ * tgtadm shows the initiator name and alias one item per line, and
+ * scripts such as tgt-admin parse that output. A control character such
+ * as a newline in these values would let the initiator add lines to it.
+ */
+int iscsi_initiator_text_valid(const char *value)
+{
+	const unsigned char *p;
+
+	for (p = (const unsigned char *)value; *p; p++)
+		if (*p < 0x20 || *p == 0x7f)
+			return 0;
+	return 1;
+}
+
 static void login_start(struct iscsi_connection *conn)
 {
 	struct iscsi_login *req = (struct iscsi_login *)&conn->req.bhs;
@@ -468,9 +483,16 @@ static void login_start(struct iscsi_connection *conn)
 		conn->state = STATE_EXIT;
 		return;
 	}
-	conn->initiator = strdup(name);
-
 	alias = text_key_find(conn, "InitiatorAlias");
+	if (!iscsi_initiator_text_valid(name) ||
+	    (alias && !iscsi_initiator_text_valid(alias))) {
+		rsp->status_class = ISCSI_STATUS_CLS_INITIATOR_ERR;
+		rsp->status_detail = ISCSI_LOGIN_STATUS_INIT_ERR;
+		conn->state = STATE_EXIT;
+		return;
+	}
+
+	conn->initiator = strdup(name);
 	if (alias)
 		conn->initiator_alias = strdup(alias);
 

@@ -6,7 +6,7 @@
 import struct
 import unittest
 
-from harness import TgtTestCase, make_image, lba_pattern
+from harness import HOST, TgtTestCase, make_image, lba_pattern
 from initiator import *
 from scsi import *
 
@@ -536,6 +536,34 @@ class IscsiTest(TgtTestCase):
         self.send_cmd(s, inquiry(96), FLAG_R | FLAG_W, 0,
                       ahs=bidi_ahs(0xfffffffd))
         self.assertClosed(s)
+
+    # InitiatorName and InitiatorAlias. tgtadm shows them one item per
+    # line, so tgtd rejects a login when they hold a control character.
+
+    def assertLoginRejected(self, **kw):
+        s = Session(HOST, self.tgtd.port)
+        self.addCleanup(s.close)
+        # Initiator error (0x0200).
+        with self.assertRaisesRegex(ProtocolError, r"class 2, detail 0$"):
+            s.login(TARGET, **kw)
+
+    def test_alias_shown(self):
+        # An example from RFC 7143 13.7, and a non-ASCII alias.
+        for alias in ("Web Server 4", "caf\u00e9"):
+            with self.subTest(alias=alias):
+                self.session(TARGET, alias=alias)
+                out = self.tgtd.tgtadm("--op", "show", "--mode", "target")
+                self.assertIn(f" alias: {alias}\n", out)
+
+    def test_control_character_in_alias(self):
+        for c in ("\x01", "\t", "\n", "\r", "\x1f", "\x7f"):
+            with self.subTest(c=c):
+                self.assertLoginRejected(alias=f"x{c}Target 2: y")
+
+    def test_control_character_in_name(self):
+        for c in ("\x01", "\t", "\n", "\r", "\x1f", "\x7f"):
+            with self.subTest(c=c):
+                self.assertLoginRejected(name=INITIATOR_NAME + c)
 
 
 if __name__ == "__main__":
