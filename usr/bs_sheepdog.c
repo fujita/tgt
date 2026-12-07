@@ -1394,7 +1394,7 @@ static void bs_sheepdog_request(struct scsi_cmd *cmd)
 }
 
 static int bs_sheepdog_open(struct scsi_lu *lu, char *path,
-			    int *fd, uint64_t *size)
+			    struct bs_open_info *oinfo)
 {
 	struct bs_thread_info *info = BS_THREAD_I(lu);
 	struct sheepdog_access_info *ai =
@@ -1405,7 +1405,7 @@ static int bs_sheepdog_open(struct scsi_lu *lu, char *path,
 	if (ret)
 		return ret;
 
-	*size = ai->inode.vdi_size;
+	oinfo->size = ai->inode.vdi_size;
 
 	return 0;
 }

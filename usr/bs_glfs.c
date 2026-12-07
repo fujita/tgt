@@ -341,8 +341,8 @@ static char *parse_imagepath(char *image, char **server, char **vol,
 	return origp;
 }
 
-static int bs_glfs_open(struct scsi_lu *lu, char *image, int *fd,
-			uint64_t *size)
+static int bs_glfs_open(struct scsi_lu *lu, char *image,
+			struct bs_open_info *oinfo)
 {
 	char *origp;
 	char *servername;
@@ -382,7 +382,7 @@ static int bs_glfs_open(struct scsi_lu *lu, char *image, int *fd,
 	GFSP(lu)->fs = fs;
 	GFSP(lu)->gfd = gfd;
 
-	*size = (long) st.st_size;
+	oinfo->size = (long) st.st_size;
 
 	if (GFSP(lu)->logfile)
 		glfs_set_logging(fs, GFSP(lu)->logfile, GFSP(lu)->loglevel);

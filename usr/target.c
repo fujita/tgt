@@ -404,14 +404,39 @@ static bool lu_cmd_active(struct scsi_lu *lu)
 	return !list_empty(&lu->cmd_queue.queue) || lu->cmd_queue.active_cmd;
 }
 
+static void update_lbppbe(struct scsi_lu *lu, int blksize)
+{
+	lu->attrs.lbppbe = 0;
+	while (blksize > (1U << lu->blk_shift)) {
+		lu->attrs.lbppbe++;
+		blksize >>= 1;
+	}
+}
+
+/* Open path with the backing store and apply what it reports. */
+static int lu_backing_open(struct scsi_lu *lu, char *path)
+{
+	struct bs_open_info oinfo = {
+		.fd = -1,
+		.size = 0,
+		.writable = true,
+		.blksize = 0,
+	};
+
+	if (lu->bst->bs_open(lu, path, &oinfo))
+		return -1;
+
+	lu->fd = oinfo.fd;
+	lu->size = oinfo.size;
+	lu->backing_writable = oinfo.writable;
+	if (!lu->attrs.no_auto_lbppbe)
+		update_lbppbe(lu, oinfo.blksize);
+	return 0;
+}
+
 tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 				  char *path)
 {
-	/* Some backing stores (e.g. null) do not set the fd. */
-	int dev_fd = -1;
-	uint64_t size;
-	int err;
-
 	if (lu->path) {
 		int ret;
 
@@ -437,8 +462,7 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 	if (!path)
 		return TGTADM_NOMEM;
 
-	err = lu->bst->bs_open(lu, path, &dev_fd, &size);
-	if (err) {
+	if (lu_backing_open(lu, path)) {
 		free(path);
 		return TGTADM_INVALID_REQUEST;
 	}
@@ -448,9 +472,7 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 	 * new one.
 	 */
 	lu->attrs.readonly = 0;
-	lu->fd = dev_fd;
 	lu->addr = 0;
-	lu->size = size;
 	lu->path = path;
 	return lu->dev_type_template.lu_online(lu);
 }
@@ -883,19 +905,14 @@ tgtadm_err dtd_load_unload(int tid, uint64_t lun, int load, char *file)
 		return adm_err;
 
 	if (load) {
-		int fd = -1;
-		uint64_t size;
-
 		lu->path = strdup(file);
 		if (!lu->path)
 			return TGTADM_NOMEM;
-		if (lu->bst->bs_open(lu, file, &fd, &size)) {
+		if (lu_backing_open(lu, file)) {
 			free(lu->path);
 			lu->path = NULL;
 			return TGTADM_UNSUPPORTED_OPERATION;
 		}
-		lu->fd = fd;
-		lu->size = size;
 		adm_err = lu->dev_type_template.lu_online(lu);
 	}
 	return adm_err;
@@ -2479,15 +2496,6 @@ tgtadm_err lld_show(struct concat_buf *b)
 	}
 
 	return TGTADM_SUCCESS;
-}
-
-void update_lbppbe(struct scsi_lu *lu, int blksize)
-{
-	lu->attrs.lbppbe = 0;
-	while (blksize > (1U << lu->blk_shift)) {
-		lu->attrs.lbppbe++;
-		blksize >>= 1;
-	}
 }
 
 int is_system_available(void)

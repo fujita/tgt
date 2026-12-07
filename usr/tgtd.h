@@ -167,6 +167,17 @@ struct device_type_template {
 	struct list_head device_type_siblings;
 };
 
+/* What bs_open() found out about the backing store. */
+struct bs_open_info {
+	/* The file descriptor, or -1 if the backing store has none. */
+	int fd;
+	uint64_t size;
+	/* false if the backing store could be opened only for reading. */
+	bool writable;
+	/* The physical block size, or 0 if unknown. */
+	uint32_t blksize;
+};
+
 struct backingstore_template {
 	const char *bs_name;
 	int bs_datasize;
@@ -182,10 +193,17 @@ struct backingstore_template {
 	 * bs_close() is called only when the logical unit has no command
 	 * in progress.
 	 *
+	 * bs_open() reports what it found out in *oinfo. The caller fills
+	 * *oinfo with defaults (no fd, size 0, writable, block size
+	 * unknown) before the call, so bs_open() sets only what it knows.
+	 * bs_open() does not change the attributes of the logical unit;
+	 * the caller applies *oinfo.
+	 *
 	 * When bs_open() fails, it releases what it has acquired and
-	 * returns nonzero. It sets *fd and *size only on success.
+	 * returns nonzero. The caller ignores *oinfo then.
 	 */
-	int (*bs_open)(struct scsi_lu *dev, char *path, int *fd, uint64_t *size);
+	int (*bs_open)(struct scsi_lu *dev, char *path,
+		       struct bs_open_info *oinfo);
 	void (*bs_close)(struct scsi_lu *dev);
 	tgtadm_err (*bs_init)(struct scsi_lu *dev, char *bsopts);
 	void (*bs_exit)(struct scsi_lu *dev);
@@ -248,10 +266,9 @@ struct scsi_lu {
 
 	/*
 	 * Whether the OS allowed the backing store to be opened for
-	 * writing. It is true when the logical unit is created. A
-	 * backing store that can open a file read-only sets it in a
-	 * successful bs_open(). This is not an admin setting;
-	 * attrs.readonly is.
+	 * writing. It is true when the logical unit is created, and it is
+	 * set from bs_open_info after each successful bs_open(). This is
+	 * not an admin setting; attrs.readonly is.
 	 */
 	bool backing_writable;
 
@@ -446,8 +463,6 @@ struct event_data {
 int call_program(const char *cmd,
 		    void (*callback)(void *data, int result), void *data,
 		    char *output, int op_len, int flags);
-
-void update_lbppbe(struct scsi_lu *lu, int blksize);
 
 struct service_action *
 find_service_action(struct service_action *service_action,

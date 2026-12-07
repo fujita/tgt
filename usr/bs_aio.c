@@ -316,7 +316,8 @@ retry_getevts:
 	}
 }
 
-static int bs_aio_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
+static int bs_aio_open(struct scsi_lu *lu, char *path,
+		       struct bs_open_info *oinfo)
 {
 	struct bs_aio_info *info = BS_AIO_I(lu);
 	uint32_t blksize = 0;
@@ -345,13 +346,10 @@ static int bs_aio_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 	eprintf("%s opened successfully for tgt:%d lun:%"PRId64 "\n",
 		path, info->lu->tgt->tid, info->lu->lun);
 
-	lu->backing_writable = writable;
-
-	if (!lu->attrs.no_auto_lbppbe)
-		update_lbppbe(lu, blksize);
-
-	*fd = aio_fd;
-	*size = aio_size;
+	oinfo->fd = aio_fd;
+	oinfo->size = aio_size;
+	oinfo->writable = writable;
+	oinfo->blksize = blksize;
 	return 0;
 }
 

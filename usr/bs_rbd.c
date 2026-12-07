@@ -355,9 +355,9 @@ verify:
 }
 
 
-static int bs_rbd_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
+static int bs_rbd_open(struct scsi_lu *lu, char *path,
+		       struct bs_open_info *oinfo)
 {
-	uint32_t blksize = 0;
 	int ret;
 	rbd_image_info_t inf;
 	char *origp;
@@ -391,11 +391,8 @@ static int bs_rbd_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 		eprintf("bs_rbd_open: rbd_stat: %d\n", ret);
 		goto close_image;
 	}
-	*size = inf.size;
-	blksize = inf.obj_size;
-
-	if (!lu->attrs.no_auto_lbppbe)
-		update_lbppbe(lu, blksize);
+	oinfo->size = inf.size;
+	oinfo->blksize = inf.obj_size;
 
 	free(origp);
 	return 0;

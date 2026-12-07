@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# End-to-end tests for read-only disks: a backing file that the OS lets
-# tgtd open only for reading.
+# End-to-end tests for what tgtd takes from the backing file when it
+# opens it: the read-only state (a file that the OS lets tgtd open only
+# for reading) and the physical block size.
 
 import os
 import unittest
@@ -131,6 +132,29 @@ class ReadonlyTest(TgtTestCase):
         with self.assertRaises(RuntimeError):
             self.update(tid, "bogus=1,readonly=1")
         self.assertWritable(tid, True)
+
+    def lbppbe(self, tid):
+        s = self.session(IQN + str(tid))
+        res = self.command(s, read_capacity16(32), read_len=32)
+        self.assertGood(res)
+        s.close()
+        return res.data[13] & 0x0f
+
+    def test_lbppbe_from_file(self):
+        # A regular file reports st_blksize as its physical block size.
+        blksize = os.stat(self.tgtd.path("rw.img")).st_blksize
+        expected = max(blksize // 512, 1).bit_length() - 1
+        tid = self.new_lu("rw.img")
+        self.assertEqual(self.lbppbe(tid), expected)
+        self.change_path(tid, "ro.img")
+        self.assertEqual(self.lbppbe(tid), expected)
+
+    def test_admin_lbppbe_is_kept(self):
+        tid = self.new_lu("rw.img")
+        self.update(tid, "lbppbe=1")
+        self.assertEqual(self.lbppbe(tid), 1)
+        self.change_path(tid, "ro.img")
+        self.assertEqual(self.lbppbe(tid), 1)
 
     def test_failed_open_does_not_change_state(self):
         # The read-only open fails too, so the LU stays writable.

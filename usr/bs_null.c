@@ -37,10 +37,10 @@ int bs_null_cmd_submit(struct scsi_cmd *cmd)
 }
 
 static int bs_null_open(struct scsi_lu *lu, char *path,
-			int *fd, uint64_t *size)
+			struct bs_open_info *oinfo)
 {
-	*size = NULL_BS_DEV_SIZE;
-	dprintf("NULL backing store open, size: %" PRIu64 "\n", *size);
+	oinfo->size = NULL_BS_DEV_SIZE;
+	dprintf("NULL backing store open, size: %" PRIu64 "\n", oinfo->size);
 	return 0;
 }
 

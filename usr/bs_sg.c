@@ -431,7 +431,8 @@ static tgtadm_err bs_sg_init(struct scsi_lu *lu, char *bsopts)
 	return TGTADM_SUCCESS;
 }
 
-static int bs_sg_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
+static int bs_sg_open(struct scsi_lu *lu, char *path,
+		      struct bs_open_info *oinfo)
 {
 	void (*cmd_complete)(int, int, void *) = NULL;
 	int sg_fd, err, bsg = 0;
@@ -466,8 +467,7 @@ static int bs_sg_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 		goto close_fd;
 	}
 
-	*fd = sg_fd;
-	*size = 0;
+	oinfo->fd = sg_fd;
 	return 0;
 
 close_fd:

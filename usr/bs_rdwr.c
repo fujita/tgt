@@ -416,7 +416,8 @@ verify:
 	}
 }
 
-static int bs_rdwr_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
+static int bs_rdwr_open(struct scsi_lu *lu, char *path,
+			struct bs_open_info *oinfo)
 {
 	uint32_t blksize = 0;
 	uint64_t rdwr_size;
@@ -435,13 +436,10 @@ static int bs_rdwr_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 	if (rdwr_fd < 0)
 		return rdwr_fd;
 
-	lu->backing_writable = writable;
-
-	if (!lu->attrs.no_auto_lbppbe)
-		update_lbppbe(lu, blksize);
-
-	*fd = rdwr_fd;
-	*size = rdwr_size;
+	oinfo->fd = rdwr_fd;
+	oinfo->size = rdwr_size;
+	oinfo->writable = writable;
+	oinfo->blksize = blksize;
 	return 0;
 }
 

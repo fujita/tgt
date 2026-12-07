@@ -681,7 +681,8 @@ static tgtadm_err bs_ssc_init(struct scsi_lu *lu, char *bsopts)
 	return bs_thread_open(info, tape_rdwr_request, 1);
 }
 
-static int bs_ssc_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
+static int bs_ssc_open(struct scsi_lu *lu, char *path,
+		       struct bs_open_info *oinfo)
 {
 	struct ssc_info *ssc;
 	char *cart = NULL;
@@ -742,8 +743,8 @@ static int bs_ssc_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 	}
 
 	dprintf("Media size: %d, media type: %s\n", h->blk_sz, cart);
-	*fd = ssc_fd;
-	*size = ssc_size;
+	oinfo->fd = ssc_fd;
+	oinfo->size = ssc_size;
 	return 0;
 
 close_fd:
