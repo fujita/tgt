@@ -419,21 +419,26 @@ verify:
 static int bs_rdwr_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 {
 	uint32_t blksize = 0;
+	uint64_t rdwr_size;
+	int rdwr_fd;
 
-	*fd = backed_file_open(path, O_RDWR|O_LARGEFILE|lu->bsoflags, size,
-				&blksize);
+	rdwr_fd = backed_file_open(path, O_RDWR|O_LARGEFILE|lu->bsoflags,
+				   &rdwr_size, &blksize);
 	/* If we get access denied, try opening the file in readonly mode */
-	if (*fd == -1 && (errno == EACCES || errno == EROFS)) {
-		*fd = backed_file_open(path, O_RDONLY|O_LARGEFILE|lu->bsoflags,
-				       size, &blksize);
+	if (rdwr_fd == -1 && (errno == EACCES || errno == EROFS)) {
+		rdwr_fd = backed_file_open(path,
+					   O_RDONLY|O_LARGEFILE|lu->bsoflags,
+					   &rdwr_size, &blksize);
 		lu->attrs.readonly = 1;
 	}
-	if (*fd < 0)
-		return *fd;
+	if (rdwr_fd < 0)
+		return rdwr_fd;
 
 	if (!lu->attrs.no_auto_lbppbe)
 		update_lbppbe(lu, blksize);
 
+	*fd = rdwr_fd;
+	*size = rdwr_size;
 	return 0;
 }
 
