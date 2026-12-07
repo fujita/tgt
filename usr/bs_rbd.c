@@ -47,9 +47,6 @@
 
 
 struct active_rbd {
-	char *poolname;
-	char *imagename;
-	char *snapname;
 	rados_t cluster;
 	rados_ioctx_t ioctx;
 	rbd_image_t rbd_image;
@@ -62,10 +59,18 @@ struct active_rbd {
 				sizeof(struct bs_thread_info)) \
 			)
 
-static void parse_imagepath(char *path, char **pool, char **image, char **snap)
+/*
+ * Split a copy of path into pool, image and snap. The caller frees the
+ * returned copy after it has finished with them.
+ */
+static char *parse_imagepath(char *path, char **pool, char **image,
+			     char **snap)
 {
 	char *origp = strdup(path);
 	char *p, *sep;
+
+	if (!origp)
+		return NULL;
 
 	p = origp;
 	sep = strchr(p, '/');
@@ -73,7 +78,7 @@ static void parse_imagepath(char *path, char **pool, char **image, char **snap)
 		*pool = "rbd";
 	} else {
 		*sep = '\0';
-		*pool = strdup(p);
+		*pool = p;
 		p = sep + 1;
 	}
 	/* p points to image[@snap] */
@@ -81,12 +86,12 @@ static void parse_imagepath(char *path, char **pool, char **image, char **snap)
 	if (sep == NULL) {
 		*snap = "";
 	} else {
-		*snap = strdup(sep + 1);
+		*snap = sep + 1;
 		*sep = '\0';
 	}
 	/* p points to image\0 */
-	*image = strdup(p);
-	free(origp);
+	*image = p;
+	return origp;
 }
 
 static void set_medium_error(int *result, uint8_t *key, uint16_t *asc)
@@ -355,33 +360,36 @@ static int bs_rbd_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 	uint32_t blksize = 0;
 	int ret;
 	rbd_image_info_t inf;
+	char *origp;
 	char *poolname;
 	char *imagename;
 	char *snapname;
 	struct active_rbd *rbd = RBDP(lu);
 
-	parse_imagepath(path, &poolname, &imagename, &snapname);
+	origp = parse_imagepath(path, &poolname, &imagename, &snapname);
+	if (!origp)
+		return -ENOMEM;
 
-	rbd->poolname = poolname;
-	rbd->imagename = imagename;
-	rbd->snapname = snapname;
 	eprintf("bs_rbd_open: pool: %s image: %s snap: %s\n",
 		poolname, imagename, snapname);
 
 	ret = rados_ioctx_create(rbd->cluster, poolname, &rbd->ioctx);
 	if (ret < 0) {
 		eprintf("bs_rbd_open: rados_ioctx_create: %d\n", ret);
-		return -EIO;
+		ret = -EIO;
+		goto free_path;
 	}
 
 	ret = rbd_open(rbd->ioctx, imagename, &rbd->rbd_image, snapname);
 	if (ret < 0) {
 		eprintf("bs_rbd_open: rbd_open: %d\n", ret);
-		return ret;
+		goto destroy_ioctx;
 	}
-	if (rbd_stat(rbd->rbd_image, &inf, sizeof(inf)) < 0) {
+
+	ret = rbd_stat(rbd->rbd_image, &inf, sizeof(inf));
+	if (ret < 0) {
 		eprintf("bs_rbd_open: rbd_stat: %d\n", ret);
-		return ret;
+		goto close_image;
 	}
 	*size = inf.size;
 	blksize = inf.obj_size;
@@ -389,7 +397,18 @@ static int bs_rbd_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 	if (!lu->attrs.no_auto_lbppbe)
 		update_lbppbe(lu, blksize);
 
+	free(origp);
 	return 0;
+
+close_image:
+	rbd_close(rbd->rbd_image);
+	rbd->rbd_image = NULL;
+destroy_ioctx:
+	rados_ioctx_destroy(rbd->ioctx);
+	rbd->ioctx = NULL;
+free_path:
+	free(origp);
+	return ret;
 }
 
 static void bs_rbd_close(struct scsi_lu *lu)
