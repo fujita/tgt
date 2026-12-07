@@ -443,6 +443,11 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 		return TGTADM_INVALID_REQUEST;
 	}
 
+	/*
+	 * The admin set readonly for the old file. Do not keep it for the
+	 * new one.
+	 */
+	lu->attrs.readonly = 0;
 	lu->fd = dev_fd;
 	lu->addr = 0;
 	lu->size = size;

@@ -394,6 +394,14 @@ tgtadm --lld iscsi --mode logicalunit --op update --tid 1 --lun 2 \
 	    refuse any attempts to write data to it.
           </para>
           <para>
+	    A LUN is also read-only when its backing store file can be
+	    opened only for reading. readonly=0 fails for such a LUN.
+          </para>
+          <para>
+	    Changing the path of a LUN resets this flag to 0. To set it for
+	    the new path in the same --params, give readonly after path.
+          </para>
+          <para>
 	    This parameter only applies to DISK devices.
           </para>
         </listitem>
