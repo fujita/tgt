@@ -208,7 +208,7 @@ struct bs_open_info {
 	/* false if the backing store could be opened only for reading. */
 	bool writable;
 	/* The physical block size, or 0 if unknown. */
-	uint32_t blksize;
+	uint32_t physical_blk_size;
 };
 
 struct backingstore_template {
@@ -314,7 +314,7 @@ struct scsi_lu {
 	uint64_t lun;
 	char *path;
 	int bsoflags;
-	unsigned int blk_shift;
+	unsigned int logical_blk_shift;
 
 	/* the list of devices belonging to a target */
 	struct list_head device_siblings;

@@ -82,7 +82,8 @@ int chrdev_open(char *modname, char *devpath, uint8_t minor, int *fd)
 	return 0;
 }
 
-int backed_file_open(char *path, int oflag, uint64_t *size, uint32_t *blksize)
+int backed_file_open(char *path, int oflag, uint64_t *size,
+		     uint32_t *physical_blk_size)
 {
 	int fd, err;
 	struct stat st;
@@ -101,8 +102,8 @@ int backed_file_open(char *path, int oflag, uint64_t *size, uint32_t *blksize)
 
 	if (S_ISREG(st.st_mode)) {
 		*size = st.st_size;
-		if (blksize)
-			*blksize = st.st_blksize;
+		if (physical_blk_size)
+			*physical_blk_size = st.st_blksize;
 	} else if (S_ISBLK(st.st_mode)) {
 		err = ioctl(fd, BLKGETSIZE64, size);
 		if (err < 0) {

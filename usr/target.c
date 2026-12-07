@@ -416,12 +416,12 @@ static bool lu_cmd_active(struct scsi_lu *lu)
 	return !list_empty(&lu->cmd_queue.queue) || lu->cmd_queue.active_cmd;
 }
 
-static void update_lbppbe(struct scsi_lu *lu, int blksize)
+static void update_lbppbe(struct scsi_lu *lu, int physical_blk_size)
 {
 	lu->attrs.lbppbe = 0;
-	while (blksize > (1U << lu->blk_shift)) {
+	while (physical_blk_size > (1U << lu->logical_blk_shift)) {
 		lu->attrs.lbppbe++;
-		blksize >>= 1;
+		physical_blk_size >>= 1;
 	}
 }
 
@@ -432,7 +432,7 @@ static int lu_backing_open(struct scsi_lu *lu, char *path)
 		.fd = -1,
 		.size = 0,
 		.writable = true,
-		.blksize = 0,
+		.physical_blk_size = 0,
 	};
 
 	if (lu->bst->bs_open(lu, path, &oinfo))
@@ -442,7 +442,7 @@ static int lu_backing_open(struct scsi_lu *lu, char *path)
 	lu->size = oinfo.size;
 	lu->backing_writable = oinfo.writable;
 	if (!lu->attrs.no_auto_lbppbe)
-		update_lbppbe(lu, oinfo.blksize);
+		update_lbppbe(lu, oinfo.physical_blk_size);
 	return 0;
 }
 
@@ -688,7 +688,7 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	lu->cmd_perform = &target_cmd_perform;
 	lu->cmd_done = &__cmd_done;
 
-	lu->blk_shift = 0;
+	lu->logical_blk_shift = 0;
 	if (blocksize) {
 		unsigned int bsize;
 		int bshift;
@@ -698,7 +698,7 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 
 		bshift = get_blk_shift(bsize);
 		if (bshift > 0)
-			lu->blk_shift = bshift;
+			lu->logical_blk_shift = bshift;
 		else {
 			if (bsize > 0)
 				eprintf("invalid block size: %u\n", bsize);
@@ -2157,7 +2157,7 @@ tgtadm_err tgt_target_show_all(struct concat_buf *b)
 				lu->attrs.scsi_id,
 				lu->attrs.scsi_sn,
 				print_disksize(lu->size),
-				1U << lu->blk_shift,
+				1U << lu->logical_blk_shift,
 				lu->attrs.online ? "Yes" : "No",
 				lu->attrs.removable ? "Yes" : "No",
 				lu_prevent_removal(lu) ? "Yes" : "No",

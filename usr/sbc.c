@@ -44,9 +44,9 @@
 #include "spc.h"
 #include "tgtadm_error.h"
 
-#define DEFAULT_BLK_SHIFT 9
+#define DEFAULT_LOGICAL_BLK_SHIFT 9
 
-static unsigned int blk_shift = DEFAULT_BLK_SHIFT;
+static unsigned int blk_shift = DEFAULT_LOGICAL_BLK_SHIFT;
 
 static int sbc_mode_page_update(struct scsi_cmd *cmd, uint8_t *data, int *changed)
 {
@@ -121,9 +121,9 @@ static int sbc_mode_sense(int host_no, struct scsi_cmd *cmd)
 		return spc_mode_sense_dev_spec(cmd, dev_spec,
 					       lu->mode_block_descriptor);
 
-	blocks = lu->size >> lu->blk_shift;
+	blocks = lu->size >> lu->logical_blk_shift;
 	put_unaligned_be32(min_t(uint64_t, blocks, 0xffffffff), blk_desc);
-	put_unaligned_be24(1U << lu->blk_shift, blk_desc + 5);
+	put_unaligned_be24(1U << lu->logical_blk_shift, blk_desc + 5);
 
 	return spc_mode_sense_dev_spec(cmd, dev_spec, blk_desc);
 }
@@ -231,7 +231,7 @@ static int sbc_rw(int host_no, struct scsi_cmd *cmd)
 	int ret;
 	uint64_t lba;
 	uint32_t tl;
-	size_t blocksize = 1 << cmd->dev->blk_shift;
+	size_t blocksize = 1 << cmd->dev->logical_blk_shift;
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_LUN_NOT_SUPPORTED;
 	struct scsi_lu *lu = cmd->dev;
@@ -305,7 +305,7 @@ static int sbc_rw(int host_no, struct scsi_cmd *cmd)
 		}
 		/* TL == 0 means all LBAs until end of device */
 		if (tl == 0)
-			tl = (lu->size >> cmd->dev->blk_shift) - lba;
+			tl = (lu->size >> cmd->dev->logical_blk_shift) - lba;
 
 		break;
 	}
@@ -336,21 +336,21 @@ static int sbc_rw(int host_no, struct scsi_cmd *cmd)
 	   the end-of-lun */
 	if (tl) {
 		if (lba + tl < lba ||
-		    lba + tl > lu->size >> cmd->dev->blk_shift) {
+		    lba + tl > lu->size >> cmd->dev->logical_blk_shift) {
 			key = ILLEGAL_REQUEST;
 			asc = ASC_LBA_OUT_OF_RANGE;
 			goto sense;
 		}
 	} else {
-	        if (lba >= lu->size >> cmd->dev->blk_shift) {
+	        if (lba >= lu->size >> cmd->dev->logical_blk_shift) {
 			key = ILLEGAL_REQUEST;
 			asc = ASC_LBA_OUT_OF_RANGE;
 			goto sense;
 		}
 	}
 
-	cmd->offset = lba << cmd->dev->blk_shift;
-	cmd->tl     = tl  << cmd->dev->blk_shift;
+	cmd->offset = lba << cmd->dev->logical_blk_shift;
+	cmd->tl     = tl  << cmd->dev->logical_blk_shift;
 
 	/* Handle residuals */
 	switch (cmd->scb[0]) {
@@ -436,7 +436,7 @@ static int sbc_read_capacity(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 	}
 
-	bshift = cmd->dev->blk_shift;
+	bshift = cmd->dev->logical_blk_shift;
 	size = cmd->dev->size >> bshift;
 
 	put_unaligned_be32((size >> 32) ? 0xffffffff : size - 1, data);
@@ -486,20 +486,20 @@ static int sbc_verify(int host_no, struct scsi_cmd *cmd)
 	   the end-of-lun */
 	if (tl) {
 		if (lba + tl < lba ||
-		    lba + tl > lu->size >> cmd->dev->blk_shift) {
+		    lba + tl > lu->size >> cmd->dev->logical_blk_shift) {
 			key = ILLEGAL_REQUEST;
 			asc = ASC_LBA_OUT_OF_RANGE;
 			goto sense;
 		}
 	} else {
-		if (lba >= lu->size >> cmd->dev->blk_shift) {
+		if (lba >= lu->size >> cmd->dev->logical_blk_shift) {
 			key = ILLEGAL_REQUEST;
 			asc = ASC_LBA_OUT_OF_RANGE;
 			goto sense;
 		}
 	}
 
-	cmd->offset = lba << cmd->dev->blk_shift;
+	cmd->offset = lba << cmd->dev->logical_blk_shift;
 
 	ret = cmd->dev->bst->bs_cmd_submit(cmd);
 	if (ret) {
@@ -532,7 +532,7 @@ static int sbc_readcapacity16(int host_no, struct scsi_cmd *cmd)
 	alloc_len = get_unaligned_be32(&cmd->scb[10]);
 	memset(data, 0, sizeof(data));
 
-	bshift = cmd->dev->blk_shift;
+	bshift = cmd->dev->logical_blk_shift;
 	size = cmd->dev->size >> bshift;
 
 	put_unaligned_be64(size - 1, &data[0]);
@@ -561,7 +561,7 @@ static int sbc_getlbastatus(int host_no, struct scsi_cmd *cmd)
 	}
 
 	lba = get_unaligned_be64(&cmd->scb[2]);
-	nr_blocks = cmd->dev->size >> cmd->dev->blk_shift;
+	nr_blocks = cmd->dev->size >> cmd->dev->logical_blk_shift;
 	if (lba >= nr_blocks) {
 		key = ILLEGAL_REQUEST;
 		asc = ASC_LBA_OUT_OF_RANGE;
@@ -586,7 +586,7 @@ static int sbc_getlbastatus(int host_no, struct scsi_cmd *cmd)
 	}
 
 	/* Thin provisioned: the backing store reports the mapping. */
-	cmd->offset = lba << cmd->dev->blk_shift;
+	cmd->offset = lba << cmd->dev->logical_blk_shift;
 	if (cmd->dev->bst->bs_cmd_submit(cmd)) {
 		key = HARDWARE_ERROR;
 		asc = ASC_INTERNAL_TGT_FAILURE;
@@ -675,8 +675,9 @@ static void sbc_lu_init(struct scsi_lu *lu)
 	lu->attrs.version_desc[1] = 0x0960; /* iSCSI */
 	lu->attrs.version_desc[2] = 0x0300; /* SPC-3 */
 
-	if (!lu->blk_shift)
-		lu->blk_shift = blk_shift; /* if unset, use default shift */
+	if (!lu->logical_blk_shift)
+		/* if unset, use default shift */
+		lu->logical_blk_shift = blk_shift;
 
 	/* Vendor uniq - However most apps seem to call for mode page 0*/
 	add_mode_page(lu, "0:0:0");

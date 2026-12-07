@@ -320,7 +320,7 @@ static int bs_aio_open(struct scsi_lu *lu, char *path,
 		       struct bs_open_info *oinfo)
 {
 	struct bs_aio_info *info = BS_AIO_I(lu);
-	uint32_t blksize = 0;
+	uint32_t physical_blk_size = 0;
 	uint64_t aio_size;
 	bool writable = true;
 	int aio_fd;
@@ -328,13 +328,13 @@ static int bs_aio_open(struct scsi_lu *lu, char *path,
 	eprintf("open %s, RW, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
 		path, info->lu->tgt->tid, info->lu->lun);
 	aio_fd = backed_file_open(path, O_RDWR|O_LARGEFILE|O_DIRECT, &aio_size,
-				  &blksize);
+				  &physical_blk_size);
 	/* If we get access denied, try opening the file in readonly mode */
 	if (aio_fd == -1 && (errno == EACCES || errno == EROFS)) {
 		eprintf("open %s, READONLY, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
 			path, info->lu->tgt->tid, info->lu->lun);
 		aio_fd = backed_file_open(path, O_RDONLY|O_LARGEFILE|O_DIRECT,
-					  &aio_size, &blksize);
+					  &aio_size, &physical_blk_size);
 		writable = false;
 	}
 	if (aio_fd < 0) {
@@ -349,7 +349,7 @@ static int bs_aio_open(struct scsi_lu *lu, char *path,
 	oinfo->fd = aio_fd;
 	oinfo->size = aio_size;
 	oinfo->writable = writable;
-	oinfo->blksize = blksize;
+	oinfo->physical_blk_size = physical_blk_size;
 	return 0;
 }
 

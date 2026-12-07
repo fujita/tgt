@@ -90,8 +90,8 @@ static void bs_rdwr_get_lba_status(struct scsi_cmd *cmd)
 			end = lu->size;
 
 		/* NUMBER OF LOGICAL BLOCKS is four bytes: split the extent */
-		lba = offset >> lu->blk_shift;
-		blocks = (end - offset) >> lu->blk_shift;
+		lba = offset >> lu->logical_blk_shift;
+		blocks = (end - offset) >> lu->logical_blk_shift;
 		do {
 			len = min_t(uint64_t, blocks, 0xffffffff);
 			desc = &buf[8 + 16 * n];
@@ -281,7 +281,7 @@ write:
 			break;
 		}
 		while (tl > 0) {
-			blocksize = 1 << cmd->dev->blk_shift;
+			blocksize = 1 << cmd->dev->logical_blk_shift;
 			tmpbuf = scsi_get_out_buffer(cmd);
 
 			switch(cmd->scb[1] & 0x06) {
@@ -376,10 +376,10 @@ verify:
 
 		while (length >= 16) {
 			offset = get_unaligned_be64(&tmpbuf[0]);
-			offset = offset << cmd->dev->blk_shift;
+			offset = offset << cmd->dev->logical_blk_shift;
 
 			tl = get_unaligned_be32(&tmpbuf[8]);
-			tl = tl << cmd->dev->blk_shift;
+			tl = tl << cmd->dev->logical_blk_shift;
 
 			if (offset + tl > cmd->dev->size) {
 				eprintf("UNMAP beyond EOF\n");
@@ -419,18 +419,18 @@ verify:
 static int bs_rdwr_open(struct scsi_lu *lu, char *path,
 			struct bs_open_info *oinfo)
 {
-	uint32_t blksize = 0;
+	uint32_t physical_blk_size = 0;
 	uint64_t rdwr_size;
 	bool writable = true;
 	int rdwr_fd;
 
 	rdwr_fd = backed_file_open(path, O_RDWR|O_LARGEFILE|lu->bsoflags,
-				   &rdwr_size, &blksize);
+				   &rdwr_size, &physical_blk_size);
 	/* If we get access denied, try opening the file in readonly mode */
 	if (rdwr_fd == -1 && (errno == EACCES || errno == EROFS)) {
 		rdwr_fd = backed_file_open(path,
 					   O_RDONLY|O_LARGEFILE|lu->bsoflags,
-					   &rdwr_size, &blksize);
+					   &rdwr_size, &physical_blk_size);
 		writable = false;
 	}
 	if (rdwr_fd < 0)
@@ -439,7 +439,7 @@ static int bs_rdwr_open(struct scsi_lu *lu, char *path,
 	oinfo->fd = rdwr_fd;
 	oinfo->size = rdwr_size;
 	oinfo->writable = writable;
-	oinfo->blksize = blksize;
+	oinfo->physical_blk_size = physical_blk_size;
 	return 0;
 }
 

@@ -272,7 +272,7 @@ write:
 	case WRITE_SAME:
 	case WRITE_SAME_16:
 		while (tl > 0) {
-			blocksize = 1 << cmd->dev->blk_shift;
+			blocksize = 1 << cmd->dev->logical_blk_shift;
 			tmpbuf = scsi_get_out_buffer(cmd);
 
 			switch (cmd->scb[1] & 0x06) {
@@ -388,7 +388,7 @@ static int bs_rbd_open(struct scsi_lu *lu, char *path,
 		goto close_image;
 	}
 	oinfo->size = inf.size;
-	oinfo->blksize = inf.obj_size;
+	oinfo->physical_blk_size = inf.obj_size;
 
 	free(origp);
 	return 0;

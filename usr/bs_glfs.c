@@ -220,7 +220,7 @@ write:
 	case WRITE_SAME:
 	case WRITE_SAME_16:
 		while (tl > 0) {
-			blocksize = 1 << cmd->dev->blk_shift;
+			blocksize = 1 << cmd->dev->logical_blk_shift;
 			tmpbuf = scsi_get_out_buffer(cmd);
 
 			switch (cmd->scb[1] & 0x06) {
