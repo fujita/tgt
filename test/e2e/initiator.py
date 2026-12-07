@@ -319,12 +319,15 @@ class Session:
 
     # Login, logout, text
 
-    def login(self, target=None, discovery=False, params=None):
+    def login(self, target=None, discovery=False, params=None,
+              name=INITIATOR_NAME, alias=None):
         """Log in with the given operational parameters.
 
         params is a list of (key, value) pairs offered by the initiator.
         """
-        keys = [("InitiatorName", INITIATOR_NAME)]
+        keys = [("InitiatorName", name)]
+        if alias is not None:
+            keys.append(("InitiatorAlias", alias))
         if discovery:
             keys.append(("SessionType", "Discovery"))
         else:

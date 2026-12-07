@@ -1064,7 +1064,11 @@ sub show_target_info {
 			my @acls;
 			foreach my $ini_address (@ini_addresses) {
 				my @var = split(/^\s+/, $ini_address);
-				push(@acls, $var[1]);
+				# The values are used in a shell command line,
+				# so take only an address, ALL or an iSCSI name.
+				push(@acls, $var[1])
+					if (defined $var[1] &&
+					    $var[1] =~ m/^[A-Za-z0-9_.:\/\[\]-]+$/);
 			}
 			return @acls;
 		}
@@ -1079,11 +1083,15 @@ sub show_target_info {
 			my $sid;
 			my $cid;
 
+			# The initiator name and alias come from the
+			# initiator and are printed in this section. Match
+			# whole lines and take only numbers: the values are
+			# used in a shell command line.
 			foreach my $line (@var) {
-			if ($line =~ m/\s+I_T nexus:\ (.+)/) {
+				if ($line =~ m/^\s+I_T nexus:\ (\d+)$/) {
 					$sid = $1;
 				} else {
-					if ($line =~ m/\s+Connection:\ (.+)/) {
+					if ($line =~ m/^\s+Connection:\ (\d+)$/) {
 						$cid = $1;
 						$sessions{$sid} = $cid;
 					}
