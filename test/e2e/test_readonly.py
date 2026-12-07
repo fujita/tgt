@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# End-to-end tests for read-only disks: a backing file that the OS lets
+# tgtd open only for reading.
+
+import os
+import unittest
+
+from harness import TgtTestCase, make_image
+from scsi import *
+
+IQN = "iqn.2026-12.org.tgt.test:readonly-"
+
+
+class ReadonlyTest(TgtTestCase):
+    BSTYPE = "rdwr"
+
+    @classmethod
+    def setup_targets(cls, tgtd):
+        make_image(tgtd.path("rw.img"), 1 << 20)
+        make_image(tgtd.path("ro.img"), 1 << 20)
+        os.chmod(tgtd.path("ro.img"), 0o444)
+        # Neither readable nor writable: both opens fail.
+        make_image(tgtd.path("none.img"), 1 << 20)
+        os.chmod(tgtd.path("none.img"), 0o000)
+        cls.tid = 0
+
+    def new_lu(self, img):
+        """Make a target with LUN 1 on img; return its tid."""
+        type(self).tid += 1
+        tid = self.tid
+        self.tgtd.new_target(tid, IQN + str(tid))
+        self.tgtd.new_lun(tid, 1, self.tgtd.path(img),
+                          "--bstype", self.BSTYPE)
+        return tid
+
+    def update(self, tid, params):
+        self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                         "--tid", tid, "--lun", 1, "--params", params)
+
+    def change_path(self, tid, img):
+        self.update(tid, "online=0")
+        self.update(tid, "path=" + self.tgtd.path(img))
+        self.update(tid, "online=1")
+
+    def shown_readonly(self, tid):
+        out = self.tgtd.tgtadm("--op", "show", "--mode", "target")
+        target = out.split(f"Target {tid}: ", 1)[1].split("\nTarget ", 1)[0]
+        lun1 = target.split("LUN: 1\n", 1)[1]
+        return lun1.split("Readonly: ", 1)[1].split("\n", 1)[0]
+
+    def command(self, s, cdb, **kw):
+        res = s.command(cdb, **kw)
+        if res.status and res.sense and res.sense.key == UNIT_ATTENTION:
+            res = s.command(cdb, **kw)
+        return res
+
+    def assertWritable(self, tid, writable):
+        s = self.session(IQN + str(tid))
+        res = self.command(s, mode_sense6(0x3f, 255), read_len=255)
+        self.assertGood(res)
+        wp = bool(res.data[2] & 0x80)
+        self.assertEqual(wp, not writable)
+        res = self.command(s, write10(0, 1), data=b"W" * 512)
+        if writable:
+            self.assertGood(res)
+        else:
+            self.assertCheck(res, DATA_PROTECT, ASC_WRITE_PROTECT)
+        self.assertEqual(self.shown_readonly(tid),
+                         "No" if writable else "Yes")
+        s.close()
+
+    def test_readonly_file(self):
+        tid = self.new_lu("ro.img")
+        self.assertWritable(tid, False)
+
+    def test_writable_file(self):
+        tid = self.new_lu("rw.img")
+        self.assertWritable(tid, True)
+
+    def test_change_path_to_writable_file(self):
+        # The read-only state of the old file is not kept.
+        tid = self.new_lu("ro.img")
+        self.change_path(tid, "rw.img")
+        self.assertWritable(tid, True)
+
+    def test_change_path_to_readonly_file(self):
+        tid = self.new_lu("rw.img")
+        self.change_path(tid, "ro.img")
+        self.assertWritable(tid, False)
+
+    def test_failed_open_does_not_change_state(self):
+        # The read-only open fails too, so the LU stays writable.
+        tid = self.new_lu("rw.img")
+        self.update(tid, "online=0")
+        with self.assertRaises(RuntimeError):
+            self.update(tid, "path=" + self.tgtd.path("none.img"))
+        self.update(tid, "path=" + self.tgtd.path("rw.img"))
+        self.update(tid, "online=1")
+        self.assertWritable(tid, True)
+
+
+class AioReadonlyTest(ReadonlyTest):
+    BSTYPE = "aio"
+
+    @classmethod
+    def setup_targets(cls, tgtd):
+        out = tgtd.tgtadm("--op", "show", "--mode", "sys")
+        bsts = out.split("Backing stores:\n", 1)[-1].split("\n")
+        if "aio" not in [line.split(" (")[0].strip() for line in bsts]:
+            raise unittest.SkipTest("tgtd is built without aio")
+        super().setup_targets(tgtd)
+
+
+if __name__ == "__main__":
+    unittest.main()

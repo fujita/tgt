@@ -246,6 +246,15 @@ struct scsi_lu {
 
 	struct lu_phy_attr attrs;
 
+	/*
+	 * Whether the OS allowed the backing store to be opened for
+	 * writing. It is true when the logical unit is created. A
+	 * backing store that can open a file read-only sets it in a
+	 * successful bs_open(). This is not an admin setting;
+	 * attrs.readonly is.
+	 */
+	bool backing_writable;
+
 	struct list_head registration_list;
 	uint32_t prgeneration;
 	struct registration *pr_holder;
@@ -266,6 +275,15 @@ struct scsi_lu {
 	 */
 	void (*cmd_done)(struct target *, struct scsi_cmd *);
 };
+
+/*
+ * A logical unit is read-only when the admin set it read-only or when
+ * the backing store could be opened only for reading.
+ */
+static inline bool lu_readonly(struct scsi_lu *lu)
+{
+	return lu->attrs.readonly || !lu->backing_writable;
+}
 
 struct mgmt_req {
 	uint64_t mid;

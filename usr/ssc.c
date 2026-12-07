@@ -57,7 +57,7 @@ static int ssc_mode_sense(int host_no, struct scsi_cmd *cmd)
 	uint8_t dev_spec = 0x10;
 
 	/* set write protect bit to 1 for readonly devices */
-	if (cmd->dev->attrs.readonly)
+	if (lu_readonly(cmd->dev))
 		dev_spec |= 0x80;
 
 	return spc_mode_sense_dev_spec(cmd, dev_spec);
@@ -84,7 +84,7 @@ static int ssc_rw(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 	}
 
-	if (cmd->dev->attrs.readonly) {
+	if (lu_readonly(cmd->dev)) {
 		switch (cmd->scb[0]) {
 		case ERASE:
 		case SPACE:

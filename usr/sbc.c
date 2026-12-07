@@ -106,7 +106,7 @@ static int sbc_mode_sense(int host_no, struct scsi_cmd *cmd)
 	/*
 	 * If this is a read-only lun, we must set the write protect bit
 	 */
-	if (cmd->dev->attrs.readonly || cmd->dev->attrs.swp)
+	if (lu_readonly(cmd->dev) || cmd->dev->attrs.swp)
 		dev_spec |= 0x80;
 
 	return spc_mode_sense_dev_spec(cmd, dev_spec);
@@ -128,7 +128,7 @@ static int sbc_format_unit(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 	}
 
-	if (cmd->dev->attrs.readonly || cmd->dev->attrs.swp) {
+	if (lu_readonly(cmd->dev) || cmd->dev->attrs.swp) {
 		key = DATA_PROTECT;
 		asc = ASC_WRITE_PROTECT;
 		goto sense;
@@ -186,7 +186,7 @@ static int sbc_unmap(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 	}
 
-	if (lu->attrs.readonly || cmd->dev->attrs.swp) {
+	if (lu_readonly(lu) || cmd->dev->attrs.swp) {
 		key = DATA_PROTECT;
 		asc = ASC_WRITE_PROTECT;
 		goto sense;
@@ -294,7 +294,7 @@ static int sbc_rw(int host_no, struct scsi_cmd *cmd)
 		break;
 	}
 
-	if (lu->attrs.readonly || cmd->dev->attrs.swp) {
+	if (lu_readonly(lu) || cmd->dev->attrs.swp) {
 		switch (cmd->scb[0]) {
 		case WRITE_6:
 		case WRITE_10:

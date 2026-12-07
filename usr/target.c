@@ -608,6 +608,7 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	lu->tgt = target;
 	lu->lun = lun;
 	lu->bsoflags = lu_bsoflags;
+	lu->backing_writable = true;
 
 	tgt_cmd_queue_init(&lu->cmd_queue);
 	INIT_LIST_HEAD(&lu->registration_list);
@@ -2098,7 +2099,7 @@ tgtadm_err tgt_target_show_all(struct concat_buf *b)
 				lu->attrs.online ? "Yes" : "No",
 				lu->attrs.removable ? "Yes" : "No",
 				lu_prevent_removal(lu) ? "Yes" : "No",
-				lu->attrs.readonly ? "Yes" : "No",
+				lu_readonly(lu) ? "Yes" : "No",
 				lu->attrs.swp ? "Yes" : "No",
 				lu->attrs.thinprovisioning ? "Yes" : "No",
 				lu->bst ?

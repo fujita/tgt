@@ -420,6 +420,7 @@ static int bs_rdwr_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 {
 	uint32_t blksize = 0;
 	uint64_t rdwr_size;
+	bool writable = true;
 	int rdwr_fd;
 
 	rdwr_fd = backed_file_open(path, O_RDWR|O_LARGEFILE|lu->bsoflags,
@@ -429,10 +430,12 @@ static int bs_rdwr_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 		rdwr_fd = backed_file_open(path,
 					   O_RDONLY|O_LARGEFILE|lu->bsoflags,
 					   &rdwr_size, &blksize);
-		lu->attrs.readonly = 1;
+		writable = false;
 	}
 	if (rdwr_fd < 0)
 		return rdwr_fd;
+
+	lu->backing_writable = writable;
 
 	if (!lu->attrs.no_auto_lbppbe)
 		update_lbppbe(lu, blksize);

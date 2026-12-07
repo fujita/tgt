@@ -321,6 +321,7 @@ static int bs_aio_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 	struct bs_aio_info *info = BS_AIO_I(lu);
 	uint32_t blksize = 0;
 	uint64_t aio_size;
+	bool writable = true;
 	int aio_fd;
 
 	eprintf("open %s, RW, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
@@ -333,7 +334,7 @@ static int bs_aio_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 			path, info->lu->tgt->tid, info->lu->lun);
 		aio_fd = backed_file_open(path, O_RDONLY|O_LARGEFILE|O_DIRECT,
 					  &aio_size, &blksize);
-		lu->attrs.readonly = 1;
+		writable = false;
 	}
 	if (aio_fd < 0) {
 		eprintf("failed to open %s, for tgt:%d lun:%"PRId64 ", %m\n",
@@ -343,6 +344,8 @@ static int bs_aio_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 
 	eprintf("%s opened successfully for tgt:%d lun:%"PRId64 "\n",
 		path, info->lu->tgt->tid, info->lu->lun);
+
+	lu->backing_writable = writable;
 
 	if (!lu->attrs.no_auto_lbppbe)
 		update_lbppbe(lu, blksize);
