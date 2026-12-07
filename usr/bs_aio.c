@@ -319,50 +319,26 @@ retry_getevts:
 static int bs_aio_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 {
 	struct bs_aio_info *info = BS_AIO_I(lu);
-	int ret, afd;
 	uint32_t blksize = 0;
-
-	info->iodepth = AIO_MAX_IODEPTH;
-	eprintf("create aio context for tgt:%d lun:%"PRId64 ", max iodepth:%d\n",
-		info->lu->tgt->tid, info->lu->lun, info->iodepth);
-	ret = io_setup(info->iodepth, &info->ctx);
-	if (ret) {
-		eprintf("failed to create aio context, %m\n");
-		return -1;
-	}
-
-	afd = eventfd(0, O_NONBLOCK);
-	if (afd < 0) {
-		eprintf("failed to create eventfd for tgt:%d lun:%"PRId64 ", %m\n",
-			info->lu->tgt->tid, info->lu->lun);
-		ret = afd;
-		goto close_ctx;
-	}
-	dprintf("eventfd:%d for tgt:%d lun:%"PRId64 "\n",
-		afd, info->lu->tgt->tid, info->lu->lun);
-
-	ret = tgt_event_add(afd, EPOLLIN, bs_aio_get_completions, info);
-	if (ret)
-		goto close_eventfd;
-	info->evt_fd = afd;
+	uint64_t aio_size;
+	int aio_fd;
 
 	eprintf("open %s, RW, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
 		path, info->lu->tgt->tid, info->lu->lun);
-	*fd = backed_file_open(path, O_RDWR|O_LARGEFILE|O_DIRECT, size,
-				&blksize);
+	aio_fd = backed_file_open(path, O_RDWR|O_LARGEFILE|O_DIRECT, &aio_size,
+				  &blksize);
 	/* If we get access denied, try opening the file in readonly mode */
-	if (*fd == -1 && (errno == EACCES || errno == EROFS)) {
+	if (aio_fd == -1 && (errno == EACCES || errno == EROFS)) {
 		eprintf("open %s, READONLY, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
 			path, info->lu->tgt->tid, info->lu->lun);
-		*fd = backed_file_open(path, O_RDONLY|O_LARGEFILE|O_DIRECT,
-				       size, &blksize);
+		aio_fd = backed_file_open(path, O_RDONLY|O_LARGEFILE|O_DIRECT,
+					  &aio_size, &blksize);
 		lu->attrs.readonly = 1;
 	}
-	if (*fd < 0) {
+	if (aio_fd < 0) {
 		eprintf("failed to open %s, for tgt:%d lun:%"PRId64 ", %m\n",
 			path, info->lu->tgt->tid, info->lu->lun);
-		ret = *fd;
-		goto remove_tgt_evt;
+		return aio_fd;
 	}
 
 	eprintf("%s opened successfully for tgt:%d lun:%"PRId64 "\n",
@@ -371,15 +347,9 @@ static int bs_aio_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 	if (!lu->attrs.no_auto_lbppbe)
 		update_lbppbe(lu, blksize);
 
+	*fd = aio_fd;
+	*size = aio_size;
 	return 0;
-
-remove_tgt_evt:
-	tgt_event_del(afd);
-close_eventfd:
-	close(afd);
-close_ctx:
-	io_destroy(info->ctx);
-	return ret;
 }
 
 static void bs_aio_close(struct scsi_lu *lu)
@@ -390,7 +360,7 @@ static void bs_aio_close(struct scsi_lu *lu)
 static tgtadm_err bs_aio_init(struct scsi_lu *lu, char *bsopts)
 {
 	struct bs_aio_info *info = BS_AIO_I(lu);
-	int i;
+	int i, ret, afd;
 
 	memset(info, 0, sizeof(*info));
 	INIT_LIST_HEAD(&info->dev_list_entry);
@@ -400,7 +370,36 @@ static tgtadm_err bs_aio_init(struct scsi_lu *lu, char *bsopts)
 	for (i=0; i < ARRAY_SIZE(info->iocb_arr); i++)
 		info->piocb_arr[i] = &info->iocb_arr[i];
 
+	info->iodepth = AIO_MAX_IODEPTH;
+	eprintf("create aio context for tgt:%d lun:%"PRId64 ", max iodepth:%d\n",
+		info->lu->tgt->tid, info->lu->lun, info->iodepth);
+	ret = io_setup(info->iodepth, &info->ctx);
+	if (ret) {
+		eprintf("failed to create aio context, %s\n", strerror(-ret));
+		return TGTADM_UNKNOWN_ERR;
+	}
+
+	afd = eventfd(0, O_NONBLOCK);
+	if (afd < 0) {
+		eprintf("failed to create eventfd for tgt:%d lun:%"PRId64 ", %m\n",
+			info->lu->tgt->tid, info->lu->lun);
+		goto close_ctx;
+	}
+	dprintf("eventfd:%d for tgt:%d lun:%"PRId64 "\n",
+		afd, info->lu->tgt->tid, info->lu->lun);
+
+	ret = tgt_event_add(afd, EPOLLIN, bs_aio_get_completions, info);
+	if (ret)
+		goto close_eventfd;
+	info->evt_fd = afd;
+
 	return TGTADM_SUCCESS;
+
+close_eventfd:
+	close(afd);
+close_ctx:
+	io_destroy(info->ctx);
+	return TGTADM_UNKNOWN_ERR;
 }
 
 static void bs_aio_exit(struct scsi_lu *lu)

@@ -20,7 +20,7 @@ jobs:
       - name: install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libibverbs-dev librdmacm-dev
+          sudo apt-get install -y --no-install-recommends libibverbs-dev librdmacm-dev libaio-dev
       - name: build
         working-directory: tgt
         run: |
@@ -44,6 +44,10 @@ jobs:
     name: test
     runs-on: ubuntu-26.04
     steps:
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libaio-dev
       - name: checking out
         uses: actions/checkout@v7
         with:
@@ -67,6 +71,10 @@ jobs:
       CC: gcc -fsanitize=address -fno-omit-frame-pointer
       ASAN_OPTIONS: detect_leaks=0
     steps:
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libaio-dev
       - name: checking out
         uses: actions/checkout@v7
         with:
