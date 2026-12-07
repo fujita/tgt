@@ -457,18 +457,22 @@ static int bs_sg_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 	}
 	if (err) {
 		eprintf("Failed to initialize sg device %s\n", path);
-		return err;
+		goto close_fd;
 	}
 
 	err = tgt_event_add(sg_fd, EPOLLIN, cmd_complete, NULL);
 	if (err) {
 		eprintf("Failed to add sg device event %s\n", path);
-		return err;
+		goto close_fd;
 	}
 
 	*fd = sg_fd;
 	*size = 0;
 	return 0;
+
+close_fd:
+	close(sg_fd);
+	return err;
 }
 
 static void bs_sg_close(struct scsi_lu *lu)
