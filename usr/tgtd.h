@@ -27,6 +27,14 @@ struct concat_buf;
 #define BDC_VPD_LEN		0x40
 #define LBP_VPD_LEN		4
 
+/* Designation descriptors in the Device Identification VPD page (0x83) */
+#define DESG_HDR_LEN		4
+#define NAA_DESG_LEN		0x8
+#define NAA_DESG_LEN_EXTD	0x10
+/* A T10 vendor ID, an NAA and an extended NAA descriptor */
+#define DEV_ID_VPD_LEN		(3 * DESG_HDR_LEN + SCSI_ID_LEN + \
+				 NAA_DESG_LEN + NAA_DESG_LEN_EXTD)
+
 #define PCODE_SHIFT		7
 #define PCODE_OFFSET(x) (x & ((1 << PCODE_SHIFT) - 1))
 
@@ -61,7 +69,20 @@ struct scsi_lu;
 struct vpd {
 	uint16_t size;
 	void (*vpd_update)(struct scsi_lu *lu, void *data);
-	uint8_t data[0];
+	uint8_t *data;
+};
+
+/*
+ * The VPD pages that spc_lu_init() sets up for every logical unit,
+ * with a buffer of the fixed size of each page.
+ */
+struct lu_vpd_pages {
+	struct vpd pg80, pg83, pgb0, pgb1, pgb2;
+	uint8_t pg80_data[SCSI_SN_LEN];
+	uint8_t pg83_data[DEV_ID_VPD_LEN];
+	uint8_t pgb0_data[BLOCK_LIMITS_VPD_LEN];
+	uint8_t pgb1_data[BDC_VPD_LEN];
+	uint8_t pgb2_data[LBP_VPD_LEN];
 };
 
 #define PREVENT_REMOVAL			0x01
@@ -96,6 +117,8 @@ struct lu_phy_attr {
 
 	/* VPD pages 0x80 -> 0xff masked with 0x80*/
 	struct vpd *lu_vpd[1 << PCODE_SHIFT];
+	/* The storage of the pages in lu_vpd[] */
+	struct lu_vpd_pages vpd_pages;
 };
 
 struct ua_sense {

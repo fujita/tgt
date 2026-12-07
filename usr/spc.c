@@ -40,8 +40,6 @@
 
 #define PRODUCT_REV	"0"
 
-#define DESG_HDR_LEN	4
-
 /*
  * Protocol Identifier Values
  *
@@ -117,9 +115,6 @@
 #define NAA_LOCAL		0x3
 #define NAA_IEEE_REGD		0x5
 #define NAA_IEEE_REGD_EXTD	0x6
-
-#define NAA_DESG_LEN		0x8
-#define NAA_DESG_LEN_EXTD	0x10
 
 
 static void update_vpd_80(struct scsi_lu *lu, void *sn)
@@ -1774,19 +1769,6 @@ int spc_request_sense(int host_no, struct scsi_cmd *cmd)
 	return SAM_STAT_GOOD;
 }
 
-struct vpd *alloc_vpd(uint16_t size)
-{
-	struct vpd *vpd_pg;
-
-	vpd_pg = zalloc(sizeof(struct vpd) + size);
-	if (!vpd_pg)
-		return NULL;
-
-	vpd_pg->size = size;
-
-	return vpd_pg;
-}
-
 static struct mode_pg *alloc_mode_pg(uint8_t pcode, uint8_t subpcode,
 				     uint16_t size)
 {
@@ -2133,11 +2115,22 @@ tgtadm_err spc_lu_config(struct scsi_lu *lu, char *params)
 	return lu_config(lu, params, NULL);
 }
 
+/* Set up a VPD page with the buffer data and register it in lu_vpd[]. */
+static void init_vpd(struct scsi_lu *lu, uint8_t pcode, struct vpd *vpd,
+		     uint8_t *data, uint16_t size,
+		     void (*update)(struct scsi_lu *, void *))
+{
+	vpd->size = size;
+	vpd->data = data;
+	vpd->vpd_update = update;
+	lu->attrs.lu_vpd[PCODE_OFFSET(pcode)] = vpd;
+}
+
 int spc_lu_init(struct scsi_lu *lu)
 {
 	struct vpd **lu_vpd = lu->attrs.lu_vpd;
+	struct lu_vpd_pages *v = &lu->attrs.vpd_pages;
 	struct target *tgt = lu->tgt;
-	int pg;
 
 	lu->attrs.device_type = lu->dev_type_template.type;
 	lu->attrs.qualifier = 0x0;
@@ -2159,46 +2152,24 @@ int spc_lu_init(struct scsi_lu *lu)
 	lu->attrs.numeric_id <<= 32;
 	lu->attrs.numeric_id |= lu->lun;
 
-	/* VPD page 0x80 */
-	pg = PCODE_OFFSET(0x80);
-	lu_vpd[pg] = alloc_vpd(SCSI_SN_LEN);
-	if (!lu_vpd[pg])
-		return -ENOMEM;
-	lu_vpd[pg]->vpd_update = update_vpd_80;
-	lu_vpd[pg]->vpd_update(lu, lu->attrs.scsi_sn);
+	init_vpd(lu, 0x80, &v->pg80, v->pg80_data, sizeof(v->pg80_data),
+		 update_vpd_80);
+	init_vpd(lu, 0x83, &v->pg83, v->pg83_data, sizeof(v->pg83_data),
+		 update_vpd_83);
+	init_vpd(lu, 0xb0, &v->pgb0, v->pgb0_data, sizeof(v->pgb0_data),
+		 update_vpd_b0);
+	/* BLOCK DEVICE CHARACTERISTICS */
+	init_vpd(lu, 0xb1, &v->pgb1, v->pgb1_data, sizeof(v->pgb1_data),
+		 update_vpd_b1);
+	/* LOGICAL BLOCK PROVISIONING */
+	init_vpd(lu, 0xb2, &v->pgb2, v->pgb2_data, sizeof(v->pgb2_data),
+		 update_vpd_b2);
 
-	/* VPD page 0x83 */
-	pg = PCODE_OFFSET(0x83);
-	lu_vpd[pg] = alloc_vpd(3*DESG_HDR_LEN + NAA_DESG_LEN + SCSI_ID_LEN + NAA_DESG_LEN_EXTD);
-	if (!lu_vpd[pg])
-		return -ENOMEM;
-	lu_vpd[pg]->vpd_update = update_vpd_83;
-	lu_vpd[pg]->vpd_update(lu, lu->attrs.scsi_id);
-
-	/* VPD page 0xb0 */
-	pg = PCODE_OFFSET(0xb0);
-	lu_vpd[pg] = alloc_vpd(BLOCK_LIMITS_VPD_LEN);
-	if (!lu_vpd[pg])
-		return -ENOMEM;
-	lu_vpd[pg]->vpd_update = update_vpd_b0;
-	lu_vpd[pg]->vpd_update(lu, NULL);
-
-	/* VPD page 0xb1 BLOCK DEVICE CHARACTERISTICS*/
-	pg = PCODE_OFFSET(0xb1);
-	lu_vpd[pg] = alloc_vpd(BDC_VPD_LEN);
-	if (!lu_vpd[pg])
-		return -ENOMEM;
-	lu_vpd[pg]->vpd_update = update_vpd_b1;
-	lu_vpd[pg]->vpd_update(lu, NULL);
-
-	/* VPD page 0xb2 LOGICAL BLOCK PROVISIONING*/
-	pg = PCODE_OFFSET(0xb2);
-	lu_vpd[pg] = alloc_vpd(LBP_VPD_LEN);
-	if (!lu_vpd[pg])
-		return -ENOMEM;
-	lu_vpd[pg]->vpd_update = update_vpd_b2;
-	lu_vpd[pg]->vpd_update(lu, NULL);
-
+	lu_vpd[PCODE_OFFSET(0x80)]->vpd_update(lu, lu->attrs.scsi_sn);
+	lu_vpd[PCODE_OFFSET(0x83)]->vpd_update(lu, lu->attrs.scsi_id);
+	lu_vpd[PCODE_OFFSET(0xb0)]->vpd_update(lu, NULL);
+	lu_vpd[PCODE_OFFSET(0xb1)]->vpd_update(lu, NULL);
+	lu_vpd[PCODE_OFFSET(0xb2)]->vpd_update(lu, NULL);
 
 	lu->dev_type_template.lu_offline(lu);
 
@@ -2207,13 +2178,6 @@ int spc_lu_init(struct scsi_lu *lu)
 
 void spc_lu_exit(struct scsi_lu *lu)
 {
-	int i;
-	struct vpd **lu_vpd = lu->attrs.lu_vpd;
-
-	for (i = 0; i < ARRAY_SIZE(lu->attrs.lu_vpd); i++)
-		if (lu_vpd[i])
-			free(lu_vpd[i]);
-
 	while (!list_empty(&lu->mode_pages)) {
 		struct mode_pg *pg;
 		pg = list_first_entry(&lu->mode_pages,
