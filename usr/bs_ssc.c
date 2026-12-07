@@ -686,42 +686,44 @@ static int bs_ssc_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 	struct ssc_info *ssc;
 	char *cart = NULL;
 	ssize_t rd;
-	int ret;
+	int ret, ssc_fd;
+	uint64_t ssc_size;
 	struct blk_header_info *h;
 
 	ssc = dtype_priv(lu);
 
-	*fd = backed_file_open(path, O_RDWR | O_LARGEFILE, size, NULL);
-	if (*fd < 0) {
+	ssc_fd = backed_file_open(path, O_RDWR | O_LARGEFILE, &ssc_size,
+				  NULL);
+	if (ssc_fd < 0) {
 		eprintf("Could not open %s %m\n", path);
-		return *fd;
+		return ssc_fd;
 	}
-	eprintf("Backing store %s, %d\n", path, *fd);
+	eprintf("Backing store %s, %d\n", path, ssc_fd);
 
-	if (*size < SSC_BLK_HDR_SIZE + sizeof(struct MAM)) {
+	if (ssc_size < SSC_BLK_HDR_SIZE + sizeof(struct MAM)) {
 		eprintf("backing file too small - not correct media format\n");
-		return -1;
+		goto close_fd;
 	}
 
 	h = &ssc->c_blk;
 	/* Can't call 'resp_rewind() at this point as lu data not
 	 * setup */
-	rd = ssc_read_blkhdr(*fd, h, 0);
+	rd = ssc_read_blkhdr(ssc_fd, h, 0);
 	if (rd) {
 		eprintf("Failed to read complete blk header: %d %m\n", (int)rd);
-		return -1;
+		goto close_fd;
 	}
 
-	ret = ssc_read_mam_info(*fd, &ssc->mam);
+	ret = ssc_read_mam_info(ssc_fd, &ssc->mam);
 	if (ret) {
 		eprintf("Failed to read MAM: %d %m\n", (int)rd);
-		return -1;
+		goto close_fd;
 	}
 
-	rd = ssc_read_blkhdr(*fd, h, h->next);
+	rd = ssc_read_blkhdr(ssc_fd, h, h->next);
 	if (rd) {
 		eprintf("Failed to read complete blk header: %d %m\n", (int)rd);
-		return -1;
+		goto close_fd;
 	}
 
 	switch (ssc->mam.medium_type) {
@@ -740,7 +742,13 @@ static int bs_ssc_open(struct scsi_lu *lu, char *path, int *fd, uint64_t *size)
 	}
 
 	dprintf("Media size: %d, media type: %s\n", h->blk_sz, cart);
+	*fd = ssc_fd;
+	*size = ssc_size;
 	return 0;
+
+close_fd:
+	close(ssc_fd);
+	return -1;
 }
 
 static void bs_ssc_exit(struct scsi_lu *lu)

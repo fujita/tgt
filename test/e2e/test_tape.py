@@ -2,6 +2,7 @@
 #
 # End-to-end tests for a tape (SSC) LU over iSCSI.
 
+import os
 import struct
 import subprocess
 import unittest
@@ -216,6 +217,31 @@ class TapeTest(TgtTestCase):
 
         # Nothing was written.
         self.assertEqual(self.read_position(s)[1], 0)
+
+    def test_open_bad_media(self):
+        def nr_fds():
+            return len(os.listdir(f"/proc/{self.tgtd.proc.pid}/fd"))
+
+        small = self.tgtd.path("small.img")
+        with open(small, "wb") as f:
+            f.write(b"\0" * 16)
+        # The first block header and the MAM are there, but the next
+        # block header is missing.
+        cut = self.tgtd.path("cut.img")
+        subprocess.run([TGTIMG, "--op", "new", "--device-type", "tape",
+                        "--barcode", "TAPE02", "--size", "1",
+                        "--type", "data", "--file", cut],
+                       check=True, capture_output=True)
+        # A block header is 48 bytes and the MAM is 1104 bytes.
+        os.truncate(cut, 48 + 1104)
+
+        before = nr_fds()
+        for img in (small, cut):
+            with self.assertRaises(RuntimeError):
+                self.tgtd.new_lun(1, 2, img, "--device-type", "tape",
+                                  "--bstype", "ssc")
+        # A failed open does not leave the file open.
+        self.assertEqual(nr_fds(), before)
 
 
 if __name__ == "__main__":
