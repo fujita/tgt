@@ -658,14 +658,17 @@ static uint32_t build_mode_page(uint8_t *data, struct mode_pg *pg,
  * spc_mode_sense_dev_spec - MODE SENSE(6) and MODE SENSE(10)
  * @cmd:	the command
  * @dev_spec:	the DEVICE-SPECIFIC PARAMETER field of the header
+ * @blk_desc:	the mode parameter block descriptor to return
  *
- * The DEVICE-SPECIFIC PARAMETER field is defined by each device type.
+ * The DEVICE-SPECIFIC PARAMETER field and the block descriptor are
+ * defined by each device type.
  *
  * Reference : SPC4r11
  * 6.11 - MODE SENSE(6)
  * 6.12 - MODE SENSE(10)
  */
-int spc_mode_sense_dev_spec(struct scsi_cmd *cmd, uint8_t dev_spec)
+int spc_mode_sense_dev_spec(struct scsi_cmd *cmd, uint8_t dev_spec,
+			    const uint8_t *blk_desc)
 {
 	uint8_t *data, *p, *scb = cmd->scb;
 	uint8_t mode6, dbd, blk_desc_len, pcode, pctrl, subpcode;
@@ -715,8 +718,7 @@ int spc_mode_sense_dev_spec(struct scsi_cmd *cmd, uint8_t dev_spec)
 
 	p = data + hdr_len;
 	if (!dbd) {
-		memcpy(p, cmd->dev->mode_block_descriptor,
-		       BLOCK_DESCRIPTOR_LEN);
+		memcpy(p, blk_desc, BLOCK_DESCRIPTOR_LEN);
 		p += BLOCK_DESCRIPTOR_LEN;
 	}
 
@@ -752,7 +754,7 @@ sense:
 
 int spc_mode_sense(int host_no, struct scsi_cmd *cmd)
 {
-	return spc_mode_sense_dev_spec(cmd, 0);
+	return spc_mode_sense_dev_spec(cmd, 0, cmd->dev->mode_block_descriptor);
 }
 
 /*

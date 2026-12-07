@@ -60,7 +60,8 @@ static int ssc_mode_sense(int host_no, struct scsi_cmd *cmd)
 	if (lu_readonly(cmd->dev))
 		dev_spec |= 0x80;
 
-	return spc_mode_sense_dev_spec(cmd, dev_spec);
+	return spc_mode_sense_dev_spec(cmd, dev_spec,
+				       cmd->dev->mode_block_descriptor);
 }
 
 static int ssc_mode_select(int host_no, struct scsi_cmd *cmd)
