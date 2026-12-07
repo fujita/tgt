@@ -213,6 +213,98 @@ class DiskTest(TgtTestCase):
             self.assertEqual(plen + 4, len(res.data))
             self.assertUnderflow(res, 255 - len(res.data))
 
+    def test_inquiry_vpd_contents(self):
+        tid = 9
+        target = "iqn.2026-12.org.tgt.test:disk-vpd"
+        img = self.tgtd.path(f"disk{tid}.img")
+        make_image(img, BLOCKS * BLOCK)
+        self.tgtd.new_target(tid, target)
+        self.addCleanup(self.delete_target, tid)
+        self.tgtd.new_lun(tid, 1, img)
+
+        def update(params):
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", tid, "--lun", 1, "--params", params)
+
+        s = self.disk(target)
+
+        def page(code):
+            res = s.command(inquiry(255, evpd=True, page=code),
+                            read_len=255)
+            self.assertGood(res)
+            # PERIPHERAL DEVICE TYPE 00h (disk) and the PAGE CODE
+            self.assertEqual(res.data[:2], bytes([0, code]))
+            plen = struct.unpack_from(">H", res.data, 2)[0]
+            self.assertEqual(plen + 4, len(res.data))
+            return res.data
+
+        res = s.command(inquiry(255, evpd=True, page=0x00), read_len=255)
+        self.assertGood(res)
+        self.assertEqual(res.data[4:4 + res.data[3]],
+                         bytes([0x00, 0x80, 0x83, 0xb0, 0xb1, 0xb2]))
+
+        # Unit Serial Number: right-aligned ASCII, padded with spaces.
+        # The default is "beaf" + tid + lun.
+        self.assertEqual(page(0x80)[4:], b"beaf91".rjust(36))
+        update("scsi_sn=SN123")
+        self.assertEqual(page(0x80)[4:], b"SN123".rjust(36))
+
+        # Device Identification: three designation descriptors.
+        def dev_id(scsi_id, naa_ext):
+            return (
+                # T10 vendor ID based, ASCII code set: the scsi_id
+                bytes([0x02, 0x01, 0, 36]) + scsi_id.ljust(36, b"\0") +
+                # NAA, binary code set: NAA local (3h), tid and lun
+                bytes([0x01, 0x03, 0, 8]) +
+                bytes.fromhex("3000000900000001") +
+                # NAA, binary code set: NAA IEEE Registered Extended
+                # (6h), the scsi_id read as hex digits
+                bytes([0x01, 0x03, 0, 16]) + bytes.fromhex(naa_ext))
+
+        # "IET     00090001": the digits are E, then 00090001.
+        self.assertEqual(page(0x83)[4:],
+                         dev_id(b"IET     00090001",
+                                "60000000000000000e00000000090001"))
+        update("scsi_id=0123456789abcdef0123")
+        self.assertEqual(page(0x83)[4:],
+                         dev_id(b"0123456789abcdef0123",
+                                "60000000000001234567" "89abcdef0123"))
+
+        # Block Limits: MAXIMUM COMPARE AND WRITE LENGTH is 128.
+        def block_limits(gran=0, xfer=0, unmap=0):
+            out = bytearray(60)
+            out[1] = 128
+            struct.pack_into(">H", out, 2, gran)
+            struct.pack_into(">I", out, 8, xfer)
+            # MAXIMUM UNMAP LBA COUNT, MAXIMUM UNMAP BLOCK DESCRIPTOR
+            # COUNT
+            struct.pack_into(">II", out, 16, unmap, unmap)
+            return bytes(out)
+
+        self.assertEqual(page(0xb0)[4:], block_limits())
+        update("optimal_xfer_gran=8,optimal_xfer_len=256")
+        self.assertEqual(page(0xb0)[4:], block_limits(8, 256))
+
+        # Block Device Characteristics: MEDIUM ROTATION RATE. Only the
+        # fields are checked, not the length of the page.
+        data = page(0xb1)
+        self.assertEqual(data[4:], bytes(len(data) - 4))
+        update("rotation_rate=7200")
+        data = page(0xb1)
+        self.assertEqual(data[4:6], bytes.fromhex("1c20"))
+        self.assertEqual(data[6:], bytes(len(data) - 6))
+
+        # Logical Block Provisioning
+        self.assertEqual(page(0xb2)[4:], bytes(4))
+
+        update("thin_provisioning=1")
+        self.assertEqual(page(0xb0)[4:], block_limits(8, 256, 0xffffffff))
+        # LBPU, LBPWS, LBPWS10 and LBPRZ; PROVISIONING TYPE 2h (thin)
+        self.assertEqual(page(0xb2)[4:], bytes([0, 0xe4, 0x02, 0]))
+        update("thin_provisioning=0")
+        self.assertEqual(page(0xb0)[4:], block_limits(8, 256))
+        self.assertEqual(page(0xb2)[4:], bytes(4))
+
     def test_report_luns(self):
         s = self.disk()
         res = s.command(report_luns(4096), lun=0, read_len=4096)
