@@ -194,8 +194,10 @@ int ssc_read_blkhdr(int fd, struct blk_header_info *i, loff_t offset)
 
 	crc = crc32c(crc, &m->ondisk_sz, SSC_BLK_HDR_SIZE - sizeof(m->h_csum));
 
-	if (*(uint32_t *)m->h_csum != ~crc)
+	if (*(uint32_t *)m->h_csum != ~crc) {
 		fprintf(stderr, "crc error\n");
+		return 1;
+	}
 
 	SSC_GET_MAM_INFO_VAL(ondisk_sz, 32);
 	SSC_GET_MAM_INFO_VAL(blk_sz, 32);

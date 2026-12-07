@@ -11,6 +11,7 @@ from harness import TgtTestCase, TGTIMG
 from scsi import *
 
 TAPE = "iqn.2026-12.org.tgt.test:tape"
+TAPE_CRC = "iqn.2026-12.org.tgt.test:tape-crc"
 
 
 def block(size, fill):
@@ -29,9 +30,17 @@ class TapeTest(TgtTestCase):
         tgtd.new_target(1, TAPE)
         tgtd.new_lun(1, 1, img, "--device-type", "tape", "--bstype", "ssc")
 
-    def tape(self):
+        img = tgtd.path("crc.img")
+        subprocess.run([TGTIMG, "--op", "new", "--device-type", "tape",
+                        "--barcode", "TAPE03", "--size", "10",
+                        "--type", "data", "--file", img],
+                       check=True, capture_output=True)
+        tgtd.new_target(2, TAPE_CRC)
+        tgtd.new_lun(2, 1, img, "--device-type", "tape", "--bstype", "ssc")
+
+    def tape(self, target=TAPE):
         """A session on a rewound tape in variable block mode."""
-        s = self.session(TAPE)
+        s = self.session(target)
         res = s.command(tur())
         self.assertCheck(res, UNIT_ATTENTION, ASC_POWER_ON_RESET)
         self.set_block_length(s, 0)
@@ -234,14 +243,37 @@ class TapeTest(TgtTestCase):
                        check=True, capture_output=True)
         # A block header is 48 bytes and the MAM is 1104 bytes.
         os.truncate(cut, 48 + 1104)
+        # Large enough, but the first block header has a bad checksum.
+        zero = self.tgtd.path("zero.img")
+        with open(zero, "wb") as f:
+            f.write(b"\0" * (1 << 20))
 
         before = nr_fds()
-        for img in (small, cut):
+        for img in (small, cut, zero):
             with self.assertRaises(RuntimeError):
                 self.tgtd.new_lun(1, 2, img, "--device-type", "tape",
                                   "--bstype", "ssc")
         # A failed open does not leave the file open.
         self.assertEqual(nr_fds(), before)
+
+    def test_corrupt_block_header(self):
+        s = self.tape(TAPE_CRC)
+        self.write(s, block(512, b"A"))
+        self.write(s, block(512, b"B"))
+
+        # The first data block header follows the BOT header and the
+        # MAM (48 + 1104 bytes). Break the header of the second block.
+        img = self.tgtd.path("crc.img")
+        with open(img, "r+b") as f:
+            f.seek(48 + 1104 + 48 + 512 + 8)
+            b = f.read(1)
+            f.seek(-1, os.SEEK_CUR)
+            f.write(bytes([b[0] ^ 0xff]))
+
+        # Reading the first block moves to the broken header.
+        self.assertGood(s.command(rewind()))
+        res = s.command(tape_read6(512), read_len=512)
+        self.assertCheck(res, MEDIUM_ERROR, ASC_MEDIUM_FORMAT_CORRUPTED)
 
 
 if __name__ == "__main__":
