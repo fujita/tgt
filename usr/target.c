@@ -778,6 +778,8 @@ out:
 		free(path);
 	if (bsoflags)
 		free(bsoflags);
+	if (bsopts)
+		free(bsopts);
 	return adm_err;
 
 fail_bs_init:
