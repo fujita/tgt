@@ -531,6 +531,61 @@ class DiskTest(TgtTestCase):
         self.assertEqual(res.data[3], 0x10)
         self.assertOverflow(res, n + 4 - 8)
 
+    def new_disk(self, tid, *luns):
+        """Make a target with a 4 MiB disk on each LUN; take a session.
+
+        Each LUN is given as a list of extra tgtadm options.
+        """
+        target = f"iqn.2026-12.org.tgt.test:disk-{tid}"
+        self.tgtd.new_target(tid, target)
+        self.addCleanup(self.delete_target, tid)
+        for lun, extra in enumerate(luns, 1):
+            img = self.tgtd.path(f"disk{tid}-{lun}.img")
+            make_image(img, BLOCKS * BLOCK)
+            self.tgtd.new_lun(tid, lun, img, *extra)
+        s = self.session(target)
+        for lun in range(1, len(luns) + 1):
+            # Clear the power on Unit Attention.
+            s.command(tur(), lun=lun)
+        return s
+
+    def block_descriptor(self, s, lun, ten=False, dbd=False):
+        """The mode parameter block descriptor that MODE SENSE returns."""
+        if ten:
+            res = s.command(mode_sense10(0x3f, 4096, dbd), lun=lun,
+                            read_len=4096)
+            self.assertGood(res)
+            hdr = 8
+            bd_len = struct.unpack_from(">H", res.data, 6)[0]
+        else:
+            res = s.command(mode_sense6(0x3f, 255, dbd), lun=lun,
+                            read_len=255)
+            self.assertGood(res)
+            hdr = 4
+            bd_len = res.data[3]
+        return res.data[hdr:hdr + bd_len]
+
+    def test_mode_block_descriptor(self):
+        s = self.new_disk(10, [], ["--blocksize", "4096"])
+        for ten in (False, True):
+            with self.subTest(ten=ten):
+                # LOGICAL BLOCK LENGTH in bytes 5-7
+                for lun, length in ((1, 512), (2, 4096)):
+                    bd = self.block_descriptor(s, lun, ten)
+                    self.assertEqual(len(bd), 8)
+                    self.assertEqual(bd[4:], struct.pack(">I", length))
+                # DBD: no block descriptor
+                self.assertEqual(self.block_descriptor(s, 1, ten, True),
+                                 b"")
+
+        # MODE SENSE returns the block descriptor of the last MODE
+        # SELECT.
+        bd = mode_block_descriptor(520, blocks=1000)
+        sel = bytes([0, 0, 0, 8]) + bd
+        self.assertGood(s.command(mode_select6(len(sel)), data=sel))
+        self.assertEqual(self.block_descriptor(s, 1), bd)
+        self.assertEqual(self.block_descriptor(s, 1, True), bd)
+
     def test_mode_page_limit(self):
         def add_page(page):
             self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
