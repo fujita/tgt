@@ -2074,6 +2074,15 @@ tgtadm_err lu_config(struct scsi_lu *lu, char *params, match_fn_t *fn)
 			break;
 		case Opt_readonly:
 			match_strncpy(buf, &args[0], sizeof(buf));
+			/*
+			 * The admin cannot make a logical unit writable
+			 * when its backing store is open read-only.
+			 */
+			if (!atoi(buf) && !lu->backing_writable) {
+				eprintf("the backing store is open read-only\n");
+				adm_err = TGTADM_INVALID_REQUEST;
+				break;
+			}
 			attrs->readonly = atoi(buf);
 			break;
 		case Opt_thinprovisioning:

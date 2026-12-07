@@ -89,6 +89,22 @@ class ReadonlyTest(TgtTestCase):
         self.change_path(tid, "ro.img")
         self.assertWritable(tid, False)
 
+    def test_admin_readonly(self):
+        tid = self.new_lu("rw.img")
+        self.update(tid, "readonly=1")
+        self.assertWritable(tid, False)
+        self.update(tid, "readonly=0")
+        self.assertWritable(tid, True)
+
+    def test_admin_cannot_make_readonly_file_writable(self):
+        tid = self.new_lu("ro.img")
+        with self.assertRaises(RuntimeError):
+            self.update(tid, "readonly=0")
+        self.assertWritable(tid, False)
+        # readonly=1 is accepted.
+        self.update(tid, "readonly=1")
+        self.assertWritable(tid, False)
+
     def test_failed_open_does_not_change_state(self):
         # The read-only open fails too, so the LU stays writable.
         tid = self.new_lu("rw.img")
