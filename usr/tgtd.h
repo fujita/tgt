@@ -170,6 +170,19 @@ struct device_type_template {
 struct backingstore_template {
 	const char *bs_name;
 	int bs_datasize;
+	/*
+	 * bs_init() is called once when a logical unit is created, and
+	 * bs_exit() is called once when it is deleted. bs_exit() releases
+	 * what bs_init() acquired.
+	 *
+	 * bs_open() and bs_close() are called for each path, between
+	 * bs_init() and bs_exit(). This happens when the logical unit is
+	 * created with a path, when its path is changed, and when media is
+	 * loaded and unloaded. bs_close() releases what bs_open() acquired.
+	 *
+	 * When bs_open() fails, it releases what it has acquired and
+	 * returns nonzero. It sets *fd and *size only on success.
+	 */
 	int (*bs_open)(struct scsi_lu *dev, char *path, int *fd, uint64_t *size);
 	void (*bs_close)(struct scsi_lu *dev);
 	tgtadm_err (*bs_init)(struct scsi_lu *dev, char *bsopts);
