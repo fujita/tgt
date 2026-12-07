@@ -40,6 +40,21 @@
 #include "ssc.h"
 #include "libssc.h"
 
+/*
+ * The private data of the ssc backing store: the state of the tape
+ * image that is open.
+ */
+struct bs_ssc_info {
+	/* First, so that BS_THREAD_I() works. */
+	struct bs_thread_info thread;
+	struct ssc_info ssc;
+};
+
+static struct ssc_info *bs_ssc_priv(struct scsi_lu *lu)
+{
+	return &((struct bs_ssc_info *)BS_THREAD_I(lu))->ssc;
+}
+
 #define SENSE_FILEMARK	0x80
 #define SENSE_EOM	0x40
 #define SENSE_ILI	0X20
@@ -73,7 +88,7 @@ static int32_t be24_to_2comp(uint8_t *c)
 
 static int skip_next_header(struct scsi_lu *lu)
 {
-	struct ssc_info *ssc = dtype_priv(lu);
+	struct ssc_info *ssc = bs_ssc_priv(lu);
 	struct blk_header_info *h = &ssc->c_blk;
 
 	return ssc_read_blkhdr(lu->fd, h, h->next);
@@ -82,7 +97,7 @@ static int skip_next_header(struct scsi_lu *lu)
 static int skip_prev_header(struct scsi_lu *lu)
 {
 	ssize_t rd;
-	struct ssc_info *ssc = dtype_priv(lu);
+	struct ssc_info *ssc = bs_ssc_priv(lu);
 	struct blk_header_info *h = &ssc->c_blk;
 
 	rd = ssc_read_blkhdr(lu->fd, h, h->prev);
@@ -97,7 +112,7 @@ static int resp_rewind(struct scsi_lu *lu)
 {
 	int fd;
 	ssize_t rd;
-	struct ssc_info *ssc = dtype_priv(lu);
+	struct ssc_info *ssc = bs_ssc_priv(lu);
 	struct blk_header_info *h = &ssc->c_blk;
 
 	fd = lu->fd;
@@ -115,7 +130,7 @@ static int resp_rewind(struct scsi_lu *lu)
 
 static uint64_t current_size(struct scsi_cmd *cmd)
 {
-	struct ssc_info *ssc = dtype_priv(cmd->dev);
+	struct ssc_info *ssc = bs_ssc_priv(cmd->dev);
 	return ssc->c_blk.curr;
 }
 
@@ -123,7 +138,7 @@ static int append_blk(struct scsi_cmd *cmd, uint8_t *data,
 		      int size, int orig_sz, int type)
 {
 	int fd;
-	struct ssc_info *ssc = dtype_priv(cmd->dev);
+	struct ssc_info *ssc = bs_ssc_priv(cmd->dev);
 	struct blk_header_info c, *curr = &c;
 	struct blk_header_info e, *eod = &e;
 	ssize_t ret;
@@ -194,7 +209,7 @@ static int append_blk(struct scsi_cmd *cmd, uint8_t *data,
 
 static int space_filemark_reverse(struct scsi_cmd *cmd, int32_t count)
 {
-	struct ssc_info *ssc = dtype_priv(cmd->dev);
+	struct ssc_info *ssc = bs_ssc_priv(cmd->dev);
 	struct blk_header_info *h = &ssc->c_blk;
 
 	count *= -1;
@@ -222,7 +237,7 @@ again:
 
 static int space_filemark_forward(struct scsi_cmd *cmd, int32_t count)
 {
-	struct ssc_info *ssc = dtype_priv(cmd->dev);
+	struct ssc_info *ssc = bs_ssc_priv(cmd->dev);
 	struct blk_header_info *h = &ssc->c_blk;
 
 again:
@@ -248,7 +263,7 @@ again:
 
 static int space_filemark(struct scsi_cmd *cmd, int32_t count)
 {
-	struct ssc_info *ssc = dtype_priv(cmd->dev);
+	struct ssc_info *ssc = bs_ssc_priv(cmd->dev);
 	struct blk_header_info *h = &ssc->c_blk;
 	int result;
 
@@ -268,7 +283,7 @@ static int space_filemark(struct scsi_cmd *cmd, int32_t count)
 
 static int space_blocks(struct scsi_cmd *cmd, int64_t count)
 {
-	struct ssc_info *ssc = dtype_priv(cmd->dev);
+	struct ssc_info *ssc = bs_ssc_priv(cmd->dev);
 	struct blk_header_info *h = &ssc->c_blk;
 
 	dprintf("*** space %" PRId64 " blocks, %" PRIu64 "\n", count, h->curr);
@@ -309,7 +324,7 @@ static int space_blocks(struct scsi_cmd *cmd, int64_t count)
 static int resp_var_read(struct scsi_cmd *cmd, uint8_t *buf, uint32_t length,
 			 int *transferred)
 {
-	struct ssc_info *ssc = dtype_priv(cmd->dev);
+	struct ssc_info *ssc = bs_ssc_priv(cmd->dev);
 	struct blk_header_info *h = &ssc->c_blk;
 	int ret = 0, result = SAM_STAT_GOOD;
 
@@ -370,7 +385,7 @@ out:
 static int resp_fixed_read(struct scsi_cmd *cmd, uint8_t *buf, uint32_t length,
 			   int *transferred)
 {
-	struct ssc_info *ssc = dtype_priv(cmd->dev);
+	struct ssc_info *ssc = bs_ssc_priv(cmd->dev);
 	struct blk_header_info *h = &ssc->c_blk;
 	int i, ret, result = SAM_STAT_GOOD;
 	int count;
@@ -443,7 +458,7 @@ out:
 
 static void tape_rdwr_request(struct scsi_cmd *cmd)
 {
-	struct ssc_info *ssc = dtype_priv(cmd->dev);
+	struct ssc_info *ssc = bs_ssc_priv(cmd->dev);
 	struct blk_header_info *h = &ssc->c_blk;
 	int ret, code;
 	uint32_t length, i;
@@ -458,7 +473,7 @@ static void tape_rdwr_request(struct scsi_cmd *cmd)
 	length = 0;
 	i = 0;
 	code = 0;
-	ssc = dtype_priv(cmd->dev);
+	ssc = bs_ssc_priv(cmd->dev);
 
 	switch (cmd->scb[0]) {
 	case REZERO_UNIT:
@@ -691,7 +706,7 @@ static int bs_ssc_open(struct scsi_lu *lu, char *path,
 	uint64_t ssc_size;
 	struct blk_header_info *h;
 
-	ssc = dtype_priv(lu);
+	ssc = bs_ssc_priv(lu);
 
 	ssc_fd = backed_file_open(path, O_RDWR | O_LARGEFILE, &ssc_size,
 				  NULL);
@@ -766,7 +781,7 @@ static void bs_ssc_close(struct scsi_lu *lu)
 
 static struct backingstore_template ssc_bst = {
 	.bs_name		= "ssc",
-	.bs_datasize		= sizeof(struct bs_thread_info),
+	.bs_datasize		= sizeof(struct bs_ssc_info),
 	.bs_init		= bs_ssc_init,
 	.bs_exit		= bs_ssc_exit,
 	.bs_open		= bs_ssc_open,

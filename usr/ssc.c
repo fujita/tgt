@@ -144,12 +144,6 @@ static int ssc_read_block_limit(int host_no, struct scsi_cmd *cmd)
 static tgtadm_err ssc_lu_init(struct scsi_lu *lu)
 {
 	uint8_t *data;
-	struct ssc_info *ssc;
-
-	ssc = zalloc(sizeof(struct ssc_info));
-	if (!ssc)
-		return TGTADM_NOMEM;
-	dtype_priv(lu) = ssc;
 
 	if (spc_lu_init(lu))
 		return TGTADM_NOMEM;
