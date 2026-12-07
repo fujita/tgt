@@ -8,6 +8,7 @@ import struct
 NO_SENSE = 0x0
 NOT_READY = 0x2
 MEDIUM_ERROR = 0x3
+HARDWARE_ERROR = 0x4
 ILLEGAL_REQUEST = 0x5
 UNIT_ATTENTION = 0x6
 BLANK_CHECK = 0x8
@@ -18,6 +19,9 @@ ASC_LBA_OUT_OF_RANGE = 0x21
 ASC_INVALID_OP_CODE = 0x20
 ASC_INVALID_FIELD_IN_CDB = 0x24
 ASC_POWER_ON_RESET = 0x29
+ASC_MECHANICAL_POSITIONING_ERROR = 0x15
+ASC_MEDIUM_NOT_PRESENT = 0x3a
+ASC_MEDIUM_REMOVAL_PREVENTED = 0x53
 
 # Device types
 TYPE_DISK = 0x00
@@ -146,6 +150,10 @@ def synchronize_cache10():
     return bytes([0x35]) + bytes(9)
 
 
+def prevent_allow_medium_removal(prevent):
+    return bytes([0x1e, 0, 0, 0, 0x01 if prevent else 0, 0])
+
+
 def reserve6():
     return bytes([0x16]) + bytes(5)
 
@@ -193,6 +201,18 @@ def read_position(service_action=0, alloc=0):
 
 def load_unload(load=True):
     return bytes([0x1b, 0, 0, 0, 0x01 if load else 0, 0])
+
+
+# Media changer (SMC)
+
+def move_medium(transport, source, dest):
+    return struct.pack(">BBHHHHBB", 0xa5, 0, transport, source, dest, 0, 0, 0)
+
+
+def read_element_status(element_type, start, alloc, voltag=True):
+    flags = (0x10 if voltag else 0) | element_type
+    return (struct.pack(">BBHHB", 0xb8, flags, start, 1, 0) +
+            alloc.to_bytes(3, "big") + b"\0\0")
 
 
 # MMC
