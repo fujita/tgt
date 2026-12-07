@@ -862,15 +862,19 @@ tgtadm_err dtd_load_unload(int tid, uint64_t lun, int load, char *file)
 		return adm_err;
 
 	if (load) {
+		int fd = -1;
+		uint64_t size;
+
 		lu->path = strdup(file);
 		if (!lu->path)
 			return TGTADM_NOMEM;
-		lu->bst->bs_open(lu, file, &lu->fd, &lu->size);
-		if (lu->fd < 0) {
+		if (lu->bst->bs_open(lu, file, &fd, &size)) {
 			free(lu->path);
 			lu->path = NULL;
 			return TGTADM_UNSUPPORTED_OPERATION;
 		}
+		lu->fd = fd;
+		lu->size = size;
 		adm_err = lu->dev_type_template.lu_online(lu);
 	}
 	return adm_err;
