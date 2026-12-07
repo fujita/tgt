@@ -398,6 +398,12 @@ static void tgt_cmd_queue_init(struct tgt_cmd_queue *q)
 	INIT_LIST_HEAD(&q->queue);
 }
 
+/* The logical unit has commands that are queued or in progress. */
+static bool lu_cmd_active(struct scsi_lu *lu)
+{
+	return !list_empty(&lu->cmd_queue.queue) || lu->cmd_queue.active_cmd;
+}
+
 tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 				  char *path)
 {
@@ -411,6 +417,9 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 
 		if (lu->attrs.online)
 			return TGTADM_INVALID_REQUEST;
+
+		if (lu_cmd_active(lu))
+			return TGTADM_LUN_ACTIVE;
 
 		ret = lu->dev_type_template.lu_offline(lu);
 		if (ret)
@@ -736,7 +745,7 @@ tgtadm_err tgt_device_destroy(int tid, uint64_t lun, int force)
 		return TGTADM_NO_LUN;
 	}
 
-	if (!list_empty(&lu->cmd_queue.queue) || lu->cmd_queue.active_cmd)
+	if (lu_cmd_active(lu))
 		return TGTADM_LUN_ACTIVE;
 
 	if (lu->dev_type_template.lu_exit)
@@ -820,6 +829,9 @@ tgtadm_err dtd_check_removable(int tid, uint64_t lun)
 	if (!lu->attrs.removable)
 		return TGTADM_INVALID_REQUEST;
 
+	if (lu_cmd_active(lu))
+		return TGTADM_LUN_ACTIVE;
+
 	return TGTADM_SUCCESS;
 }
 
@@ -847,6 +859,9 @@ tgtadm_err dtd_load_unload(int tid, uint64_t lun, int load, char *file)
 
 	if (!lu->attrs.removable)
 		return TGTADM_INVALID_REQUEST;
+
+	if (lu_cmd_active(lu))
+		return TGTADM_LUN_ACTIVE;
 
 	if (lu->path) {
 		lu->bst->bs_close(lu);

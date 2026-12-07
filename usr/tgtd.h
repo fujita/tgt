@@ -179,6 +179,8 @@ struct backingstore_template {
 	 * bs_init() and bs_exit(). This happens when the logical unit is
 	 * created with a path, when its path is changed, and when media is
 	 * loaded and unloaded. bs_close() releases what bs_open() acquired.
+	 * bs_close() is called only when the logical unit has no command
+	 * in progress.
 	 *
 	 * When bs_open() fails, it releases what it has acquired and
 	 * returns nonzero. It sets *fd and *size only on success.

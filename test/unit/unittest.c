@@ -836,6 +836,41 @@ static void test_thin_provisioning_backing_store(void)
 	CHECK_EQ(lu_lbpme(13, LUN), 0x80);
 }
 
+/*
+ * The backing store must not be closed while the logical unit has a
+ * command in progress. Fake one with the active command count.
+ */
+static void test_close_with_active_cmd(void)
+{
+	struct scsi_lu *lu;
+	char params[256];
+
+	snprintf(params, sizeof(params), "path=%s,bstype=rdwr", disk_image);
+	REQUIRE(!unit_target_create(17));
+	REQUIRE(!unit_lu_create(17, LUN, TYPE_DISK, params));
+	lu = container_of(lu_attr_lookup(17, LUN), struct scsi_lu, attrs);
+	snprintf(params, sizeof(params), "path=%s", disk_image);
+
+	/* Change the path. */
+	CHECK(!unit_lu_update(17, LUN, "online=0"));
+	lu->cmd_queue.active_cmd++;
+	CHECK_EQ(unit_lu_update(17, LUN, params), TGTADM_LUN_ACTIVE);
+	CHECK(lu->path != NULL);
+	lu->cmd_queue.active_cmd--;
+	CHECK(!unit_lu_update(17, LUN, params));
+
+	/* Unload the media. */
+	CHECK(!unit_lu_update(17, LUN, "removable=1"));
+	lu->cmd_queue.active_cmd++;
+	CHECK_EQ(dtd_check_removable(17, LUN), TGTADM_LUN_ACTIVE);
+	CHECK_EQ(dtd_load_unload(17, LUN, 0, NULL), TGTADM_LUN_ACTIVE);
+	CHECK(lu->path != NULL);
+	lu->cmd_queue.active_cmd--;
+	CHECK(!dtd_check_removable(17, LUN));
+	CHECK(!dtd_load_unload(17, LUN, 0, NULL));
+	CHECK(lu->path == NULL);
+}
+
 static void test_unmap(void)
 {
 	uint8_t cdb[10] = {UNMAP}, params[24] = {0}, expect[512], zero[512];
@@ -1605,6 +1640,7 @@ int main(int argc, char **argv)
 	UNIT_RUN(test_read_capacity_short_edtl);
 	UNIT_RUN(test_read_capacity16_short_edtl);
 	UNIT_RUN(test_thin_provisioning_backing_store);
+	UNIT_RUN(test_close_with_active_cmd);
 	UNIT_RUN(test_unmap);
 	UNIT_RUN(test_get_lba_status);
 	UNIT_RUN(test_get_lba_status_max_descriptors);
