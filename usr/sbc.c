@@ -101,7 +101,10 @@ static int sbc_mode_select(int host_no, struct scsi_cmd *cmd)
 
 static int sbc_mode_sense(int host_no, struct scsi_cmd *cmd)
 {
+	struct scsi_lu *lu = cmd->dev;
 	uint8_t dev_spec = 0x10; /* DPOFUA */
+	uint8_t blk_desc[BLOCK_DESCRIPTOR_LEN] = {0};
+	uint64_t blocks;
 
 	/*
 	 * If this is a read-only lun, we must set the write protect bit
@@ -109,8 +112,20 @@ static int sbc_mode_sense(int host_no, struct scsi_cmd *cmd)
 	if (lu_readonly(cmd->dev) || cmd->dev->attrs.swp)
 		dev_spec |= 0x80;
 
-	return spc_mode_sense_dev_spec(cmd, dev_spec,
-				       cmd->dev->mode_block_descriptor);
+	/*
+	 * SBC-3 6.4.2.2: return the block descriptor of the last MODE
+	 * SELECT. If there was none, return the current number of logical
+	 * blocks and logical block length.
+	 */
+	if (lu->mode_block_descriptor_set)
+		return spc_mode_sense_dev_spec(cmd, dev_spec,
+					       lu->mode_block_descriptor);
+
+	blocks = lu->size >> lu->blk_shift;
+	put_unaligned_be32(min_t(uint64_t, blocks, 0xffffffff), blk_desc);
+	put_unaligned_be24(1U << lu->blk_shift, blk_desc + 5);
+
+	return spc_mode_sense_dev_spec(cmd, dev_spec, blk_desc);
 }
 
 static int sbc_format_unit(int host_no, struct scsi_cmd *cmd)
@@ -653,9 +668,6 @@ sense:
 
 static void sbc_lu_init(struct scsi_lu *lu)
 {
-	uint64_t size;
-	uint8_t *data;
-
 	spc_lu_init(lu);
 
 	strncpy(lu->attrs.product_id, "VIRTUAL-DISK", sizeof(lu->attrs.product_id));
@@ -663,15 +675,8 @@ static void sbc_lu_init(struct scsi_lu *lu)
 	lu->attrs.version_desc[1] = 0x0960; /* iSCSI */
 	lu->attrs.version_desc[2] = 0x0300; /* SPC-3 */
 
-	data = lu->mode_block_descriptor;
-
 	if (!lu->blk_shift)
 		lu->blk_shift = blk_shift; /* if unset, use default shift */
-	size = lu->size >> lu->blk_shift; /* calculate size in blocks */
-
-	*(uint32_t *)(data) = (size >> 32) ?
-			__cpu_to_be32(0xffffffff) : __cpu_to_be32(size);
-	*(uint32_t *)(data + 4) = __cpu_to_be32(1 << lu->blk_shift);
 
 	/* Vendor uniq - However most apps seem to call for mode page 0*/
 	add_mode_page(lu, "0:0:0");

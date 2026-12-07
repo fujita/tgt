@@ -333,6 +333,8 @@ struct scsi_lu {
 	struct target *tgt;
 
 	uint8_t	mode_block_descriptor[BLOCK_DESCRIPTOR_LEN];
+	/* mode_block_descriptor holds the one a MODE SELECT sent */
+	bool mode_block_descriptor_set;
 	struct list_head mode_pages;
 
 	struct lu_phy_attr attrs;

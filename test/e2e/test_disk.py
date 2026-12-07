@@ -586,6 +586,43 @@ class DiskTest(TgtTestCase):
         self.assertEqual(self.block_descriptor(s, 1), bd)
         self.assertEqual(self.block_descriptor(s, 1, True), bd)
 
+    def test_mode_block_descriptor_capacity(self):
+        tid = 11
+        s = self.new_disk(tid, [], ["--blocksize", "4096"])
+
+        def blocks(lun):
+            bd = self.block_descriptor(s, lun)
+            return struct.unpack_from(">I", bd)[0]
+
+        def change_path(lun, size):
+            img = self.tgtd.path(f"disk{tid}-{lun}-new.img")
+            make_image(img, size)
+            for params in ("online=0", "path=" + img, "online=1"):
+                self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                                 "--tid", tid, "--lun", lun,
+                                 "--params", params)
+
+        # Without a MODE SELECT, NUMBER OF LOGICAL BLOCKS is the
+        # current number of logical blocks.
+        self.assertEqual(blocks(1), BLOCKS)
+        self.assertEqual(blocks(2), BLOCKS * BLOCK // 4096)
+        change_path(1, 2 * BLOCKS * BLOCK)
+        self.assertEqual(blocks(1), 2 * BLOCKS)
+
+        # The block descriptor of a MODE SELECT is kept until the path
+        # changes.
+        bd = mode_block_descriptor(BLOCK, blocks=1000)
+        sel = bytes([0, 0, 0, 8]) + bd
+        self.assertGood(s.command(mode_select6(len(sel)), data=sel))
+        self.assertEqual(self.block_descriptor(s, 1), bd)
+        self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                         "--tid", tid, "--lun", 1, "--params", "online=0")
+        self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                         "--tid", tid, "--lun", 1, "--params", "online=1")
+        self.assertEqual(self.block_descriptor(s, 1), bd)
+        change_path(1, BLOCKS * BLOCK)
+        self.assertEqual(blocks(1), BLOCKS)
+
     def test_mode_page_limit(self):
         def add_page(page):
             self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",

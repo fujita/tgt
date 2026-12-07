@@ -536,6 +536,7 @@ int spc_mode_select(int host_no, struct scsi_cmd *cmd,
 
 		memcpy(cmd->dev->mode_block_descriptor, data + offset,
 		       BLOCK_DESCRIPTOR_LEN);
+		cmd->dev->mode_block_descriptor_set = true;
 
 		offset += 8;
 	}
