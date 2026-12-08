@@ -115,7 +115,7 @@ cleanup() {
 	[ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null
 	if [ "${TGT_ISER_KEEP:-}" = 1 ] && [ -n "$QEMU_PID" ]; then
 		log "the VM is still running (pid $QEMU_PID):"
-		log "  ssh -i $RUN/key -p $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ubuntu@127.0.0.1"
+		log "  ssh -i $RUN/key -p $SSH_PORT -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ubuntu@127.0.0.1"
 		log "stop it with: kill $QEMU_PID; rm -rf $RUN"
 		exit $status
 	fi
@@ -180,7 +180,7 @@ qemu-system-x86_64 \
 QEMU_PID=$!
 
 vm() {
-	ssh -q -i "$RUN/key" -p "$SSH_PORT" \
+	ssh -q -i "$RUN/key" -p "$SSH_PORT" -o IdentitiesOnly=yes \
 		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
 		-o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes \
 		ubuntu@127.0.0.1 "$@"
