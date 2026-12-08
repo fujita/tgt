@@ -309,7 +309,6 @@ struct registration {
  */
 struct scsi_lu {
 	int fd;
-	uint64_t addr; /* persistent mapped address */
 	uint64_t size;
 	uint64_t lun;
 	char *path;

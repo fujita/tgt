@@ -458,7 +458,6 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 		lu->bst->bs_close(lu);
 		free(lu->path);
 		lu->fd = 0;
-		lu->addr = 0;
 		lu->size = 0;
 		lu->path = NULL;
 	}
@@ -479,7 +478,6 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 	lu->attrs.readonly = 0;
 	/* Nor the block descriptor that a MODE SELECT sent for the old file */
 	lu->mode_block_descriptor_set = false;
-	lu->addr = 0;
 	lu->path = path;
 	return lu->dev_type_template.lu_online(lu);
 }
