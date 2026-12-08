@@ -217,9 +217,11 @@ def move_medium(transport, source, dest):
     return struct.pack(">BBHHHHBB", 0xa5, 0, transport, source, dest, 0, 0, 0)
 
 
-def read_element_status(element_type, start, alloc, voltag=True):
+def read_element_status(element_type, start, alloc, voltag=True,
+                        dvcid=False):
     flags = (0x10 if voltag else 0) | element_type
-    return (struct.pack(">BBHHB", 0xb8, flags, start, 1, 0) +
+    return (struct.pack(">BBHHB", 0xb8, flags, start, 1,
+                        0x01 if dvcid else 0) +
             alloc.to_bytes(3, "big") + b"\0\0")
 
 

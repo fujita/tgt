@@ -15,7 +15,10 @@ CHANGER = "iqn.2026-12.org.tgt.test:changer"
 DRIVE_LUN = 1
 CHANGER_LUN = 2
 
+ELEMENT_ALL = 0
+ELEMENT_MEDIUM_TRANSPORT = 1
 ELEMENT_STORAGE = 2
+ELEMENT_IMPORT_EXPORT = 3
 ELEMENT_DATA_TRANSFER = 4
 
 TRANSPORT = 16
@@ -86,8 +89,7 @@ class ChangerTest(TgtTestCase):
 
     def element(self, s, element_type, address):
         """Return (full, volume tag) of one element."""
-        # Ask for the element as the first one. smc builds a header that
-        # is short of the page header, so the end of the data is cut.
+        # Ask for the element as the first one.
         res = s.command(read_element_status(element_type, address, 1024),
                         lun=CHANGER_LUN, read_len=1024)
         self.assertGood(res)
@@ -98,6 +100,72 @@ class ChangerTest(TgtTestCase):
         desc = data[16:]
         self.assertEqual(struct.unpack_from(">H", desc, 0)[0], address)
         return bool(desc[2] & 0x01), desc[12:44].decode().rstrip()
+
+    @staticmethod
+    def descriptor_length(voltag, dvcid):
+        # The descriptor sizes smc uses. A volume tag adds 36 bytes and
+        # device identification adds 34 bytes.
+        return {(False, False): 16, (False, True): 50,
+                (True, False): 52, (True, True): 86}[(voltag, dvcid)]
+
+    def pages(self, data, voltag, dvcid):
+        """Check the element status data and return its pages.
+
+        The result is a list of (element type, element addresses).
+        """
+        self.assertGreaterEqual(len(data), 8)
+        count, size = struct.unpack_from(">HI", data, 2)
+        # BYTE COUNT OF REPORT AVAILABLE is the length of all pages.
+        self.assertEqual(len(data), 8 + size)
+        desc_len = self.descriptor_length(voltag, dvcid)
+        pages = []
+        off = 8
+        while off < len(data):
+            element_type, flags, length, page_size = \
+                struct.unpack_from(">BBHI", data, off)
+            self.assertEqual(flags, 0x80 if voltag else 0)
+            self.assertEqual(length, desc_len)
+            self.assertEqual(page_size % desc_len, 0)
+            off += 8
+            addresses = [struct.unpack_from(">H", data, off + i)[0]
+                         for i in range(0, page_size, desc_len)]
+            off += page_size
+            self.assertLessEqual(off, len(data))
+            pages.append((element_type, addresses))
+        self.assertEqual(count, sum(len(a) for _, a in pages))
+        return pages
+
+    def test_read_element_status_all_types(self):
+        """Element type 0 returns one page for each element type."""
+        s = self.changer()
+        for voltag in (False, True):
+            for dvcid in (False, True):
+                with self.subTest(voltag=voltag, dvcid=dvcid):
+                    res = s.command(read_element_status(ELEMENT_ALL, 0, 4096,
+                                                        voltag=voltag,
+                                                        dvcid=dvcid),
+                                    lun=CHANGER_LUN, read_len=4096)
+                    self.assertGood(res)
+                    self.assertEqual(
+                        self.pages(res.data, voltag, dvcid),
+                        [(ELEMENT_MEDIUM_TRANSPORT, [TRANSPORT]),
+                         (ELEMENT_STORAGE,
+                          [SLOT_GOOD, SLOT_BROKEN, SLOT_MISSING, SLOT_EMPTY]),
+                         (ELEMENT_IMPORT_EXPORT, []),
+                         (ELEMENT_DATA_TRANSFER, [DRIVE])])
+        # tgtd is still alive.
+        self.assertGood(s.command(tur(), lun=CHANGER_LUN))
+
+    def test_read_element_status_length(self):
+        """The data of one element type is not cut."""
+        s = self.changer()
+        res = s.command(read_element_status(ELEMENT_STORAGE, SLOT_GOOD, 1024),
+                        lun=CHANGER_LUN, read_len=1024)
+        self.assertGood(res)
+        self.assertEqual(self.pages(res.data, True, False),
+                         [(ELEMENT_STORAGE,
+                           [SLOT_GOOD, SLOT_BROKEN, SLOT_MISSING,
+                            SLOT_EMPTY])])
 
     def test_load_bad_media(self):
         s = self.changer()

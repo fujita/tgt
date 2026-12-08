@@ -106,24 +106,18 @@ static int determine_element_sz(uint8_t dvcid, uint8_t voltag)
 /**
  * element_status_data_hdr  --  Fill in Element Status Header
  * @data	uint8_t * - data pointer
- * @dvcid	Device ID - true, return device ID information
- * @voltag	true, return Volume Tag (volume_tag)
- * @start	Start searching from slot 'start'
- * @count	and return 'count' elements
+ * @start	Address of the first element reported
+ * @count	Number of elements reported
+ * @size	Length of all element status pages
  *
  * This builds the ELEMENT STATUS DATA header information built
  * from the params passed.
  *
  * DATA header is always 8 bytes long
  */
-static int element_status_data_hdr(uint8_t *data, uint8_t dvcid,
-				   uint8_t voltag, int start, int count)
+static void element_status_data_hdr(uint8_t *data, int start, int count,
+				    int size)
 {
-	int element_sz;
-	int size;
-
-	element_sz = determine_element_sz(dvcid, voltag);
-
 	/* First Element address reported */
 	*(uint16_t *)(data) = __cpu_to_be16(start);
 
@@ -132,10 +126,7 @@ static int element_status_data_hdr(uint8_t *data, uint8_t dvcid,
 
 	/* Byte count is the length required to return all valid data.
 	 * Allocated length is how much data the initiator will accept */
-	size = ((8 + (count * element_sz)) & 0xffffff);
-	*(uint32_t *)(data + 4) = __cpu_to_be32(size);
-
-	return size;
+	*(uint32_t *)(data + 4) = __cpu_to_be32(size & 0xffffff);
 }
 
 static int add_element_descriptor(uint8_t *data, struct slot *s,
@@ -306,6 +297,11 @@ static int smc_read_element_status(int host_no, struct scsi_cmd *cmd)
 	int len = 8;
 	int elementSize;
 	int ret;
+	int i, n;
+	static const uint8_t types[] = {
+		ELEMENT_MEDIUM_TRANSPORT, ELEMENT_STORAGE,
+		ELEMENT_MAP, ELEMENT_DATA_TRANSFER,
+	};
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_INVALID_FIELD_IN_CDB;
 
@@ -330,8 +326,12 @@ static int smc_read_element_status(int host_no, struct scsi_cmd *cmd)
 		}
 	}
 
-	/* we allocate possible maximum data length */
-	data = zalloc(8 + elementSize * nr_slots(smc));
+	/*
+	 * The data header, one page header for each element type, and a
+	 * descriptor for each slot.
+	 */
+	data = zalloc(8 + ARRAY_SIZE(types) * 8 +
+		      elementSize * nr_slots(smc));
 	if (!data) {
 		dprintf("Can't allocate enough memory for cmd\n");
 		key = HARDWARE_ERROR;
@@ -344,26 +344,15 @@ static int smc_read_element_status(int host_no, struct scsi_cmd *cmd)
 
 	switch(element_type) {
 	case ELEMENT_ANY:
-		/* Return element in type order */
-		count = build_element_descriptors(&data[len], &smc->slots,
-						  ELEMENT_MEDIUM_TRANSPORT,
-						  &first, req_start_elem,
-						  dvcid, voltag);
-		len = count * elementSize;
-		count += build_element_descriptors(&data[len], &smc->slots,
-						   ELEMENT_STORAGE,
-						   &first, req_start_elem,
-						   dvcid, voltag);
-		len += count * elementSize;
-		count += build_element_descriptors(&data[len], &smc->slots,
-						   ELEMENT_MAP,
-						   &first, req_start_elem,
-						   dvcid, voltag);
-		len += count * elementSize;
-		count += build_element_descriptors(&data[len], &smc->slots,
-						   ELEMENT_DATA_TRANSFER,
-						   &first, req_start_elem,
-						   dvcid, voltag);
+		/* One element status page for each type, in type order */
+		for (i = 0; i < ARRAY_SIZE(types); i++) {
+			n = build_element_descriptors(&data[len], &smc->slots,
+						      types[i], &first,
+						      req_start_elem,
+						      dvcid, voltag);
+			count += n;
+			len += 8 + n * elementSize;
+		}
 		break;
 	case ELEMENT_MEDIUM_TRANSPORT:
 		count = build_element_descriptors(&data[len], &smc->slots,
@@ -394,8 +383,12 @@ static int smc_read_element_status(int host_no, struct scsi_cmd *cmd)
 		break;
 	}
 
-	/* Lastly, fill in data header */
-	len = element_status_data_hdr(data, dvcid, voltag, first, count);
+	/* A single element type has one page */
+	if (element_type != ELEMENT_ANY)
+		len += 8 + count * elementSize;
+
+	/* Lastly, fill in data header. The byte count excludes the header. */
+	element_status_data_hdr(data, first, count, len - 8);
 	memcpy(scsi_get_in_buffer(cmd), data, min(len, alloc_len));
 	scsi_set_in_resid_by_actual(cmd, len);
 	free(data);
