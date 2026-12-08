@@ -11,6 +11,16 @@ from scsi import *
 CD = "iqn.2026-12.org.tgt.test:cd"
 # A CD created with a bstype that MMC does not use.
 CD_NULL = "iqn.2026-12.org.tgt.test:cd-null"
+# A CD with an empty image: a blank disc.
+CD_BLANK = "iqn.2026-12.org.tgt.test:cd-blank"
+# A CD drive created without a backing store: no disc.
+CD_NO_DISC = "iqn.2026-12.org.tgt.test:cd-no-disc"
+# A CD whose disc the tests take out and put back.
+CD_CHANGE = "iqn.2026-12.org.tgt.test:cd-change"
+
+PROFILE_NONE = 0x0000
+PROFILE_DVD_ROM = 0x0010
+PROFILE_DVD_PLUS_R = 0x001b
 BLOCK = 2048
 BLOCKS = 512
 
@@ -29,12 +39,47 @@ class MmcTest(TgtTestCase):
         tgtd.new_lun(1, 1, img, "--device-type", "cd")
         tgtd.new_target(2, CD_NULL)
         tgtd.new_lun(2, 1, img, "--device-type", "cd", "--bstype", "null")
+        blank = tgtd.path("blank.iso")
+        make_image(blank, 0)
+        tgtd.new_target(3, CD_BLANK)
+        tgtd.new_lun(3, 1, blank, "--device-type", "cd")
+        tgtd.new_target(4, CD_NO_DISC)
+        tgtd.tgtadm("--op", "new", "--mode", "logicalunit", "--tid", 4,
+                    "--lun", 1, "--device-type", "cd")
+        change = tgtd.path("change.iso")
+        make_image(change, BLOCKS * BLOCK, lambda n: lba_pattern(n, BLOCK))
+        tgtd.new_target(5, CD_CHANGE)
+        tgtd.new_lun(5, 1, change, "--device-type", "cd")
 
     def cd(self, target=CD):
         s = self.session(target)
         res = s.command(tur())
         self.assertCheck(res, UNIT_ATTENTION, ASC_POWER_ON_RESET)
         return s
+
+    def update(self, tid, params):
+        self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                         "--tid", tid, "--lun", 1, "--params", params)
+
+    def shown_online(self, tid):
+        out = self.tgtd.tgtadm("--op", "show", "--mode", "target")
+        target = out.split(f"Target {tid}: ", 1)[1]
+        lun1 = target.split("LUN: 1\n", 1)[1]
+        return lun1.split("Online: ", 1)[1].split("\n", 1)[0]
+
+    def profile(self, s):
+        res = s.command(get_configuration(8), read_len=8)
+        self.assertGood(res)
+        return struct.unpack_from(">H", res.data, 6)[0]
+
+    def assertReadable(self, s):
+        self.assertGood(s.command(tur()))
+        res = s.command(read10(3, 2), read_len=2 * BLOCK)
+        self.assertGood(res)
+        self.assertEqual(res.data, blocks_of(3, 2))
+
+    def assertNoDisc(self, s):
+        self.assertCheck(s.command(tur()), NOT_READY, ASC_MEDIUM_NOT_PRESENT)
 
     def test_bstype_is_fixed(self):
         # MMC always uses the mmc backing store, so --bstype null is
@@ -113,6 +158,53 @@ class MmcTest(TgtTestCase):
         self.assertGood(res)
         self.assertEqual(len(res.data), 8)
         self.assertEqual(struct.unpack_from(">I", res.data)[0], length)
+
+    # The disc
+
+    def test_blank_disc(self):
+        # An empty image is a blank DVD+R.
+        s = self.cd(CD_BLANK)
+        self.assertGood(s.command(tur()))
+        self.assertEqual(self.profile(s), PROFILE_DVD_PLUS_R)
+
+    def test_no_disc(self):
+        s = self.cd(CD_NO_DISC)
+        self.assertNoDisc(s)
+        self.assertEqual(self.profile(s), PROFILE_NONE)
+        self.assertEqual(self.shown_online(4), "No")
+
+    def test_online_without_disc(self):
+        # online=1 is accepted, but a drive without a disc stays
+        # offline.
+        s = self.cd(CD_NO_DISC)
+        self.update(4, "online=1")
+        self.assertNoDisc(s)
+        self.assertEqual(self.profile(s), PROFILE_NONE)
+        self.assertEqual(self.shown_online(4), "No")
+
+    def test_offline_and_online(self):
+        s = self.cd(CD_CHANGE)
+        self.update(5, "online=0")
+        try:
+            self.assertNoDisc(s)
+            self.assertEqual(self.shown_online(5), "No")
+        finally:
+            self.update(5, "online=1")
+        self.assertReadable(s)
+        self.assertEqual(self.profile(s), PROFILE_DVD_ROM)
+        self.assertEqual(self.shown_online(5), "Yes")
+
+    def test_eject_and_load(self):
+        s = self.cd(CD_CHANGE)
+        try:
+            self.assertGood(s.command(start_stop_unit(loej=True,
+                                                      start=False)))
+            self.assertNoDisc(s)
+        finally:
+            self.assertGood(s.command(start_stop_unit(loej=True,
+                                                      start=True)))
+        self.assertReadable(s)
+        self.assertEqual(self.profile(s), PROFILE_DVD_ROM)
 
     def test_mode_sense(self):
         s = self.cd()

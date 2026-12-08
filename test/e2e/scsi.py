@@ -153,6 +153,11 @@ def synchronize_cache10():
     return bytes([0x35]) + bytes(9)
 
 
+def start_stop_unit(loej=False, start=True):
+    flags = (0x02 if loej else 0) | (0x01 if start else 0)
+    return bytes([0x1b, 0, 0, 0, flags, 0])
+
+
 def prevent_allow_medium_removal(prevent):
     return bytes([0x1e, 0, 0, 0, 0x01 if prevent else 0, 0])
 
