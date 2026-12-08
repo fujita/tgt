@@ -170,6 +170,35 @@ sense:
 	return SAM_STAT_CHECK_CONDITION;
 }
 
+/*
+ * Whether each UNMAP block descriptor in the parameter list is within the
+ * capacity. SBC-3 5.26.2: "If the LBA specified by the UNMAP LOGICAL
+ * BLOCK ADDRESS field plus the number of logical blocks exceeds the
+ * capacity of the medium, then the device server shall terminate the
+ * command with CHECK CONDITION status with the sense key set to ILLEGAL
+ * REQUEST and the additional sense code set to LOGICAL BLOCK ADDRESS OUT
+ * OF RANGE."
+ */
+static bool unmap_descriptors_in_range(struct scsi_cmd *cmd)
+{
+	uint64_t nr_blocks = cmd->dev->size >> cmd->dev->logical_blk_shift;
+	uint32_t length = scsi_get_out_edtl(cmd);
+	uint8_t *desc = scsi_get_out_buffer(cmd);
+	uint64_t lba;
+	uint32_t blocks;
+
+	if (length < 8)
+		return true;
+
+	for (length -= 8, desc += 8; length >= 16; length -= 16, desc += 16) {
+		lba = get_unaligned_be64(&desc[0]);
+		blocks = get_unaligned_be32(&desc[8]);
+		if (lba > nr_blocks || blocks > nr_blocks - lba)
+			return false;
+	}
+	return true;
+}
+
 static int sbc_unmap(int host_no, struct scsi_cmd *cmd)
 {
 	int ret;
@@ -205,6 +234,16 @@ static int sbc_unmap(int host_no, struct scsi_cmd *cmd)
 	if (lu_readonly(lu) || cmd->dev->attrs.swp) {
 		key = DATA_PROTECT;
 		asc = ASC_WRITE_PROTECT;
+		goto sense;
+	}
+
+	/*
+	 * Check every UNMAP block descriptor before the backing store
+	 * unmaps any of them, so a command that fails changes nothing.
+	 */
+	if (!unmap_descriptors_in_range(cmd)) {
+		key = ILLEGAL_REQUEST;
+		asc = ASC_LBA_OUT_OF_RANGE;
 		goto sense;
 	}
 

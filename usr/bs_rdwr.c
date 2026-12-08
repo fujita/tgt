@@ -359,12 +359,6 @@ verify:
 			bs_rdwr_get_lba_status(cmd);
 		break;
 	case UNMAP:
-		if (!cmd->dev->attrs.thinprovisioning) {
-			cmd_error_sense(cmd, ILLEGAL_REQUEST,
-					ASC_INVALID_FIELD_IN_CDB);
-			break;
-		}
-
 		length = scsi_get_out_edtl(cmd);
 		tmpbuf = scsi_get_out_buffer(cmd);
 
@@ -380,13 +374,6 @@ verify:
 
 			tl = get_unaligned_be32(&tmpbuf[8]);
 			tl = tl << cmd->dev->logical_blk_shift;
-
-			if (offset + tl > cmd->dev->size) {
-				eprintf("UNMAP beyond EOF\n");
-				cmd_error_sense(cmd, ILLEGAL_REQUEST,
-						ASC_LBA_OUT_OF_RANGE);
-				break;
-			}
 
 			if (tl > 0) {
 				if (unmap_file_region(fd, offset, tl) != 0) {

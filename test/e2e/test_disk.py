@@ -692,6 +692,26 @@ class DiskTest(TgtTestCase):
                              "--tid", 4, "--lun", 1, "--params",
                              "thin_provisioning=0")
 
+    def test_unmap_out_of_range(self):
+        """An UNMAP that fails does not unmap any descriptor."""
+        self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                         "--tid", 4, "--lun", 1, "--params",
+                         "thin_provisioning=1")
+        try:
+            s = self.disk(DISK_MP)
+            # The first descriptor is within the capacity, the second
+            # is not.
+            params = unmap_params((24, 8), (BLOCKS - 1, 2))
+            res = s.command(unmap(len(params)), data=params)
+            self.assertCheck(res, ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE)
+            res = s.command(read10(24, 8), read_len=8 * BLOCK)
+            self.assertGood(res)
+            self.assertEqual(res.data, blocks_of(24, 8))
+        finally:
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", 4, "--lun", 1, "--params",
+                             "thin_provisioning=0")
+
     def test_get_lba_status_sparse(self):
         s = self.disk(DISK_SPARSE)
         cases = {
