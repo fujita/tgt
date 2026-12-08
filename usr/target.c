@@ -111,13 +111,22 @@ struct it_nexus *it_nexus_lookup(int tid, uint64_t itn_id)
 	return NULL;
 }
 
-static int ua_sense_add(struct it_nexus_lu_info *itn_lu, uint16_t asc)
+/*
+ * Add a unit attention to itn_lu. If the memory for it cannot be
+ * allocated, print a message and drop the unit attention. The logical
+ * unit can still be used without it, so callers do not need to handle
+ * this.
+ */
+static void ua_sense_add(struct it_nexus_lu_info *itn_lu, uint16_t asc)
 {
 	struct ua_sense *uas;
 
 	uas = zalloc(sizeof(*uas));
-	if (!uas)
-		return -ENOMEM;
+	if (!uas) {
+		eprintf("failed to add ua %x %" PRIu64 " %" PRIu64 "\n",
+			asc, itn_lu->lu->lun, itn_lu->itn_id);
+		return;
+	}
 
 	if (itn_lu->lu->attrs.sense_format) {
 		/* descriptor format */
@@ -138,8 +147,6 @@ static int ua_sense_add(struct it_nexus_lu_info *itn_lu, uint16_t asc)
 	}
 
 	list_add_tail(&uas->ua_sense_siblings, &itn_lu->pending_ua_sense_list);
-
-	return 0;
 }
 
 int ua_sense_del(struct scsi_cmd *cmd, int del)
@@ -228,7 +235,6 @@ void ua_sense_add_other_it_nexus(uint64_t itn_id, struct scsi_lu *lu,
 {
 	struct it_nexus *itn;
 	struct it_nexus_lu_info *itn_lu;
-	int ret;
 
 	list_for_each_entry(itn, &lu->tgt->it_nexus_list, nexus_siblings) {
 
@@ -241,10 +247,7 @@ void ua_sense_add_other_it_nexus(uint64_t itn_id, struct scsi_lu *lu,
 			if (itn_lu->lu != lu)
 				continue;
 
-			ret = ua_sense_add(itn_lu, asc);
-			if (ret)
-				eprintf("fail to add ua %" PRIu64
-					" %" PRIu64 "\n", lu->lun, itn_id);
+			ua_sense_add(itn_lu, asc);
 		}
 	}
 }
@@ -254,7 +257,6 @@ void ua_sense_add_it_nexus(uint64_t itn_id, struct scsi_lu *lu,
 {
 	struct it_nexus *itn;
 	struct it_nexus_lu_info *itn_lu;
-	int ret;
 
 	list_for_each_entry(itn, &lu->tgt->it_nexus_list, nexus_siblings) {
 
@@ -263,11 +265,7 @@ void ua_sense_add_it_nexus(uint64_t itn_id, struct scsi_lu *lu,
 					    itn_itl_info_siblings) {
 
 				if (itn_lu->lu == lu) {
-					ret = ua_sense_add(itn_lu, asc);
-					if (ret)
-						eprintf("fail to add ua %"
-							PRIu64 " %" PRIu64
-							"\n", lu->lun, itn_id);
+					ua_sense_add(itn_lu, asc);
 					break;
 				}
 			}
@@ -295,7 +293,6 @@ int lu_prevent_removal(struct scsi_lu *lu)
 
 int it_nexus_create(int tid, uint64_t itn_id, int host_no, char *info)
 {
-	int ret;
 	struct target *target;
 	struct it_nexus *itn;
 	struct scsi_lu *lu;
@@ -333,11 +330,7 @@ int it_nexus_create(int tid, uint64_t itn_id, int host_no, char *info)
 		itn_lu->itn_id = itn_id;
 		INIT_LIST_HEAD(&itn_lu->pending_ua_sense_list);
 
-		ret = ua_sense_add(itn_lu, ASC_POWERON_RESET);
-		if (ret) {
-			free(itn_lu);
-			goto out;
-		}
+		ua_sense_add(itn_lu, ASC_POWERON_RESET);
 
 		list_add_tail(&itn_lu->lu_itl_info_siblings,
 			      &lu->lu_itl_info_list);
@@ -749,16 +742,9 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 
 		/* signal LUNs info change thru all LUNs in the nexus */
 		list_for_each_entry(itn_lu_pos, &itn->itn_itl_info_list,
-				    itn_itl_info_siblings) {
-			int ret;
-
-			ret = ua_sense_add(itn_lu_pos,
-					   ASC_REPORTED_LUNS_DATA_HAS_CHANGED);
-			if (ret) {
-				adm_err = TGTADM_NOMEM;
-				goto fail_bs_init;
-			}
-		}
+				    itn_itl_info_siblings)
+			ua_sense_add(itn_lu_pos,
+				     ASC_REPORTED_LUNS_DATA_HAS_CHANGED);
 
 		list_add_tail(&itn_lu->lu_itl_info_siblings,
 			      &lu->lu_itl_info_list);
@@ -799,7 +785,6 @@ tgtadm_err tgt_device_destroy(int tid, uint64_t lun, int force)
 	struct it_nexus *itn;
 	struct it_nexus_lu_info *itn_lu, *next;
 	struct registration *reg, *reg_next;
-	int ret;
 
 	dprintf("%u %" PRIu64 "\n", tid, lun);
 
@@ -852,14 +837,9 @@ tgtadm_err tgt_device_destroy(int tid, uint64_t lun, int force)
 
 	list_for_each_entry(itn, &target->it_nexus_list, nexus_siblings) {
 		list_for_each_entry(itn_lu, &itn->itn_itl_info_list,
-				    itn_itl_info_siblings) {
-
-			ret = ua_sense_add(itn_lu,
-					   ASC_REPORTED_LUNS_DATA_HAS_CHANGED);
-			if (ret)
-				eprintf("fail to add ua %" PRIu64
-					" %" PRIu64 "\n", lun, itn->itn_id);
-		}
+				    itn_itl_info_siblings)
+			ua_sense_add(itn_lu,
+				     ASC_REPORTED_LUNS_DATA_HAS_CHANGED);
 	}
 
 	return TGTADM_SUCCESS;
@@ -1522,7 +1502,7 @@ enum mgmt_req_result target_mgmt_request(int tid, uint64_t itn_id,
 						ASC_POWERON_RESET :
 						ASC_CMDS_CLEARED_BY_ANOTHER_INI;
 
-					asc = ua_sense_add(itn_lu, asc);
+					ua_sense_add(itn_lu, asc);
 					break;
 				}
 			}
