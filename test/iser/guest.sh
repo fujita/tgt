@@ -5,7 +5,8 @@
 #
 #   guest.sh setup        copy the tree from the 9p mount, build tgtd with
 #                         iSER, and create the Soft-RoCE device
-#   guest.sh test [ARGS]  run the iSER tests; ARGS go to unittest
+#   guest.sh test [ARGS]  run the iSER and the pass-through tests; ARGS
+#                         go to unittest
 #
 # The rdma_rxe in Linux 7.0 has its UDP socket only in the initial net
 # namespace, so the target and the initiator cannot be put in two
@@ -27,6 +28,8 @@ setup() {
 	make -C "$TOP" -s clean
 	make -C "$TOP" -s -j"$(nproc)" ISCSI_RDMA=1 programs
 
+	# The pass-through tests use the sg device of the virtio-scsi disks.
+	modprobe sg
 	modprobe rdma_rxe
 	modprobe ib_iser
 	if ! ip link show "$NETDEV" >/dev/null 2>&1; then
@@ -50,7 +53,7 @@ setup() {
 run_tests() {
 	cd "$TOP/test/iser"
 	if [ $# -eq 0 ]; then
-		set -- test_iser
+		set -- test_iser test_pt
 	fi
 	TGT_ISER_ADDR=$ADDR python3 -m unittest -v "$@"
 }

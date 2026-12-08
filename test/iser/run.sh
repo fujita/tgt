@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# Run the iSER tests in a QEMU VM.
+# Run the iSER tests and the SCSI pass-through tests in a QEMU VM.
 #
 #   test/iser/run.sh [unittest args]
 #
@@ -9,6 +9,9 @@
 # (ib_iser) both run in the VM and talk over Soft-RoCE (rdma_rxe), so no
 # RDMA hardware is needed. The source tree is shared read-only with 9p,
 # copied and built in the VM. Neither root nor sudo is needed on the host.
+#
+# The VM also has a virtio-scsi CD-ROM and disk. The pass-through tests
+# (test_pt.py) export them from tgtd with the sg backing store.
 #
 # Needs: qemu-system-x86_64, qemu-img, python3, ssh, ssh-keygen, curl.
 # KVM is used if /dev/kvm can be opened (directly or through the kvm
@@ -156,6 +159,20 @@ HTTP_PID=$!
 
 qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/$IMAGE" "$RUN/disk.qcow2" 20G
 
+# The media of the SCSI devices for the pass-through tests. Each block
+# starts with its LBA (lba_pattern() in test/e2e/harness.py), so the
+# tests can check where the data came from. Keep the sizes in step with
+# test_pt.py.
+python3 - "$TOP/test/e2e" "$RUN" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from harness import make_image, lba_pattern
+make_image(os.path.join(sys.argv[2], "pt-cd.img"), 512 * 2048,
+           lambda n: lba_pattern(n, 2048))
+make_image(os.path.join(sys.argv[2], "pt-disk.img"), 8192 * 512,
+           lba_pattern)
+PY
+
 SSH_PORT=$(free_port)
 if [ "$ACCEL" = kvm ]; then
 	CPU=host
@@ -168,14 +185,22 @@ NCPU=$(nproc)
 [ "$NCPU" -gt 4 ] && NCPU=4
 
 log "starting the VM ($ACCEL)"
+# The root disk has bootindex 0. Without it, the BIOS does not boot when
+# the SCSI disk of the pass-through tests is there.
 qemu-system-x86_64 \
 	-accel "$ACCEL" -cpu "$CPU" -smp "$NCPU" -m 4096 \
 	-display none -monitor none -serial "file:$RUN/serial.log" \
-	-drive "file=$RUN/disk.qcow2,if=virtio" \
+	-drive "file=$RUN/disk.qcow2,if=none,id=root" \
+	-device virtio-blk-pci,drive=root,bootindex=0 \
 	-netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" \
 	-device virtio-net-pci,netdev=n0 \
 	-smbios "type=1,serial=ds=nocloud;s=http://10.0.2.2:$HTTP_PORT/" \
 	-virtfs "local,path=$TOP,mount_tag=tgt,security_model=none,readonly=on" \
+	-device virtio-scsi-pci,id=scsi0 \
+	-drive "file=$RUN/pt-cd.img,if=none,id=ptcd,format=raw,readonly=on" \
+	-device "scsi-cd,bus=scsi0.0,drive=ptcd,vendor=TGTTEST,product=PT-CDROM,serial=ptcd" \
+	-drive "file=$RUN/pt-disk.img,if=none,id=ptdisk,format=raw" \
+	-device "scsi-hd,bus=scsi0.0,drive=ptdisk,vendor=TGTTEST,product=PT-DISK,serial=ptdisk" \
 	&
 QEMU_PID=$!
 
