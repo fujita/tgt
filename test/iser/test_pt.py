@@ -23,16 +23,22 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "e2e"))
 
 from harness import TgtTestCase, make_image, lba_pattern
+from initiator import (OP_SCSI_CMD, OP_DATA_IN, OP_SCSI_RSP, OP_TMF_REQ,
+                       OP_TMF_RSP, ATTR_SIMPLE, FLAG_F, FLAG_R, DATAIN_S,
+                       TMF_ABORT_TASK, TMF_LUN_RESET, encode_lun)
 from scsi import *
 
 CD = "iqn.2026-12.org.tgt.test:pt-cd"
 DISK = "iqn.2026-12.org.tgt.test:pt-disk"
 # Used by the tests that create and delete LUs.
 OTHER = "iqn.2026-12.org.tgt.test:pt-other"
+# The disk that does one I/O a second.
+SLOW = "iqn.2026-12.org.tgt.test:pt-slow"
 
 VENDOR = b"TGTTEST "
 CD_PRODUCT = b"PT-CDROM        "
 DISK_PRODUCT = b"PT-DISK         "
+SLOW_PRODUCT = b"PT-SLOW         "
 
 CD_BLOCK = 2048
 CD_BLOCKS = 512
@@ -84,6 +90,7 @@ class PtTest(TgtTestCase):
                                     "(run.sh)")
         cls.cd_sg = find_sg(CD_PRODUCT)
         cls.disk_sg = find_sg(DISK_PRODUCT)
+        cls.slow_sg = find_sg(SLOW_PRODUCT)
         super().setUpClass()
 
     @classmethod
@@ -95,6 +102,9 @@ class PtTest(TgtTestCase):
         tgtd.new_lun(2, 1, cls.disk_sg, "--device-type", "pt",
                      "--bstype", "sg")
         tgtd.new_target(3, OTHER)
+        tgtd.new_target(4, SLOW)
+        tgtd.new_lun(4, 1, cls.slow_sg, "--device-type", "pt",
+                     "--bstype", "sg")
 
     def open(self, target):
         """A session to LUN 1 of target, with any Unit Attention of the
@@ -179,6 +189,59 @@ class PtTest(TgtTestCase):
         s = self.open(DISK)
         res = s.command(write10(DISK_BLOCKS - 1, 2), data=payload(2, 2))
         self.assertCheck(res, ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE)
+
+    # Unit attention and task management
+
+    def test_unit_attention_after_login(self):
+        # tgtd reports a power on Unit Attention on a new I_T nexus, also
+        # for a pass-through LU.
+        s = self.session(DISK)
+        self.assertCheck(s.command(tur()), UNIT_ATTENTION,
+                         ASC_POWER_ON_RESET)
+        self.assertGood(s.command(tur()))
+
+    def test_lun_reset(self):
+        s = self.open(DISK)
+        self.assertEqual(s.tmf(TMF_LUN_RESET, lun=1), 0)
+        self.assertCheck(s.command(tur()), UNIT_ATTENTION,
+                         ASC_POWER_ON_RESET)
+        self.assertGood(s.command(tur()))
+
+    def send_read(self, s, lba):
+        """Send READ(10) of one block and do not wait for the reply."""
+        itt = s._next_itt()
+        bhs = s._bhs(OP_SCSI_CMD, ATTR_SIMPLE | FLAG_R | FLAG_F, itt)
+        bhs[8:16] = encode_lun(1)
+        struct.pack_into(">I", bhs, 20, DISK_BLOCK)
+        cdb = read10(lba, 1)
+        bhs[32:32 + len(cdb)] = cdb
+        s.send_pdu(bhs)
+        return itt
+
+    def test_abort_task_waits_for_the_command(self):
+        # The slow disk does one I/O a second, so the third read is still
+        # in progress when ABORT TASK for it arrives. tgtd cannot stop a
+        # command that is in the sg queue, so it sends the TMF response
+        # after the command completes.
+        s = self.open(SLOW)
+        itts = [self.send_read(s, lba) for lba in range(3)]
+        tmf_itt = s._next_itt()
+        bhs = s._bhs(OP_TMF_REQ, 0x80 | TMF_ABORT_TASK, tmf_itt,
+                     immediate=True)
+        bhs[8:16] = encode_lun(1)
+        struct.pack_into(">I", bhs, 20, itts[2])
+        s.send_pdu(bhs)
+
+        # The ITTs of the replies that end a command, in order.
+        order = []
+        while len(order) < 4:
+            pdu = s.recv_pdu()
+            if pdu.opcode == OP_DATA_IN and not pdu.flags & DATAIN_S:
+                continue
+            self.assertIn(pdu.opcode, (OP_DATA_IN, OP_SCSI_RSP, OP_TMF_RSP),
+                          f"{pdu.opcode:#x}")
+            order.append(pdu.u32(16))
+        self.assertLess(order.index(itts[2]), order.index(tmf_itt), order)
 
     # Many commands at the same time
 

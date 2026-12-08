@@ -162,7 +162,8 @@ qemu-img create -q -f qcow2 -F qcow2 -b "$WORK/$IMAGE" "$RUN/disk.qcow2" 20G
 # The media of the SCSI devices for the pass-through tests. Each block
 # starts with its LBA (lba_pattern() in test/e2e/harness.py), so the
 # tests can check where the data came from. Keep the sizes in step with
-# test_pt.py.
+# test_pt.py. The third disk does one I/O a second (QEMU throttling), so
+# a test can have a command that is still in progress.
 python3 - "$TOP/test/e2e" "$RUN" <<'PY'
 import os, sys
 sys.path.insert(0, sys.argv[1])
@@ -170,6 +171,8 @@ from harness import make_image, lba_pattern
 make_image(os.path.join(sys.argv[2], "pt-cd.img"), 512 * 2048,
            lambda n: lba_pattern(n, 2048))
 make_image(os.path.join(sys.argv[2], "pt-disk.img"), 8192 * 512,
+           lba_pattern)
+make_image(os.path.join(sys.argv[2], "pt-slow.img"), 64 * 512,
            lba_pattern)
 PY
 
@@ -201,6 +204,8 @@ qemu-system-x86_64 \
 	-device "scsi-cd,bus=scsi0.0,drive=ptcd,vendor=TGTTEST,product=PT-CDROM,serial=ptcd" \
 	-drive "file=$RUN/pt-disk.img,if=none,id=ptdisk,format=raw" \
 	-device "scsi-hd,bus=scsi0.0,drive=ptdisk,vendor=TGTTEST,product=PT-DISK,serial=ptdisk" \
+	-drive "file=$RUN/pt-slow.img,if=none,id=ptslow,format=raw,throttling.iops-total=1" \
+	-device "scsi-hd,bus=scsi0.0,drive=ptslow,vendor=TGTTEST,product=PT-SLOW,serial=ptslow" \
 	&
 QEMU_PID=$!
 
