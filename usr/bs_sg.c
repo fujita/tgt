@@ -293,6 +293,7 @@ close_fd:
 
 static void bs_sg_close(struct scsi_lu *lu)
 {
+	tgt_event_del(lu->fd);
 	close(lu->fd);
 }
 
