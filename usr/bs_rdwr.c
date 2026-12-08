@@ -49,6 +49,18 @@ static void cmd_error_sense(struct scsi_cmd *cmd, uint8_t key, uint16_t asc)
 
 #define set_medium_error(cmd) cmd_error_sense(cmd, MEDIUM_ERROR, ASC_READ_ERROR)
 
+struct bs_rdwr_info {
+	/* First, so that BS_THREAD_I() works. */
+	struct bs_thread_info thread;
+	/* The size of the file that bs_rdwr_open() opened */
+	uint64_t size;
+};
+
+static struct bs_rdwr_info *bs_rdwr_priv(struct scsi_lu *lu)
+{
+	return (struct bs_rdwr_info *)BS_THREAD_I(lu);
+}
+
 /* The maximum number of LBA status descriptors in one reply */
 #define LBA_STATUS_MAX_DESCS	255
 
@@ -60,6 +72,7 @@ static void cmd_error_sense(struct scsi_cmd *cmd, uint8_t key, uint16_t asc)
 static void bs_rdwr_get_lba_status(struct scsi_cmd *cmd)
 {
 	struct scsi_lu *lu = cmd->dev;
+	uint64_t size = bs_rdwr_priv(lu)->size;
 	uint8_t buf[8 + 16 * LBA_STATUS_MAX_DESCS];
 	uint32_t alloc_len = get_unaligned_be32(&cmd->scb[10]);
 	off_t offset = cmd->offset, end;
@@ -69,7 +82,7 @@ static void bs_rdwr_get_lba_status(struct scsi_cmd *cmd)
 	int n = 0, dealloc;
 
 	memset(buf, 0, sizeof(buf));
-	while (offset < lu->size && n < LBA_STATUS_MAX_DESCS) {
+	while (offset < size && n < LBA_STATUS_MAX_DESCS) {
 		/* Find the extent [offset, end) */
 		dealloc = 0;
 		end = lseek(lu->fd, offset, SEEK_HOLE);
@@ -79,15 +92,15 @@ static void bs_rdwr_get_lba_status(struct scsi_cmd *cmd)
 			end = lseek(lu->fd, offset, SEEK_DATA);
 			if (end < 0 && errno == ENXIO)
 				/* The hole goes to the end of the file */
-				end = lu->size;
+				end = size;
 		}
 		if (end < 0) {
 			/* Report the rest as mapped or unknown (0h) */
 			dealloc = 0;
-			end = lu->size;
+			end = size;
 		}
-		if (end > lu->size)
-			end = lu->size;
+		if (end > size)
+			end = size;
 
 		/* NUMBER OF LOGICAL BLOCKS is four bytes: split the extent */
 		lba = offset >> lu->logical_blk_shift;
@@ -423,6 +436,7 @@ static int bs_rdwr_open(struct scsi_lu *lu, char *path,
 	if (rdwr_fd < 0)
 		return rdwr_fd;
 
+	bs_rdwr_priv(lu)->size = rdwr_size;
 	oinfo->fd = rdwr_fd;
 	oinfo->size = rdwr_size;
 	oinfo->writable = writable;
@@ -451,7 +465,7 @@ static void bs_rdwr_exit(struct scsi_lu *lu)
 
 static struct backingstore_template rdwr_bst = {
 	.bs_name		= "rdwr",
-	.bs_datasize		= sizeof(struct bs_thread_info),
+	.bs_datasize		= sizeof(struct bs_rdwr_info),
 	.bs_open		= bs_rdwr_open,
 	.bs_close		= bs_rdwr_close,
 	.bs_init		= bs_rdwr_init,
@@ -463,7 +477,7 @@ static struct backingstore_template rdwr_bst = {
 
 static struct backingstore_template mmc_bst = {
 	.bs_name		= "mmc",
-	.bs_datasize		= sizeof(struct bs_thread_info),
+	.bs_datasize		= sizeof(struct bs_rdwr_info),
 	.bs_open		= bs_rdwr_open,
 	.bs_close		= bs_rdwr_close,
 	.bs_init		= bs_rdwr_init,
@@ -474,7 +488,7 @@ static struct backingstore_template mmc_bst = {
 
 static struct backingstore_template smc_bst = {
 	.bs_name		= "smc",
-	.bs_datasize		= sizeof(struct bs_thread_info),
+	.bs_datasize		= sizeof(struct bs_rdwr_info),
 	.bs_open		= bs_rdwr_open,
 	.bs_close		= bs_rdwr_close,
 	.bs_init		= bs_rdwr_init,

@@ -291,7 +291,8 @@ struct registration {
  *
  * The private data of the backing store is:
  *
- *   rdwr, mmc, smc  struct bs_thread_info
+ *   rdwr, mmc, smc  struct bs_rdwr_info (struct bs_thread_info, then
+ *                   the size of the open file)
  *   ssc             struct bs_ssc_info (struct bs_thread_info, then
  *                   struct ssc_info)
  *   rbd             struct bs_thread_info, then struct active_rbd
