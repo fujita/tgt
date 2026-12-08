@@ -57,7 +57,12 @@ struct active_glfs {
 
 #define GLUSTER_PORT 24007
 
-#define GFSP(lu)	((struct active_glfs *)(BS_THREAD_I(lu) + 1))
+static struct active_glfs *glfs_priv(void *priv)
+{
+	return (struct active_glfs *)((struct bs_thread_info *)priv + 1);
+}
+
+#define GFSP(lu)	glfs_priv(bs_priv(lu))
 
 static void set_medium_error(int *result, uint8_t *key, uint16_t *asc)
 {
@@ -337,7 +342,7 @@ static char *parse_imagepath(char *image, char **server, char **vol,
 	return origp;
 }
 
-static int bs_glfs_open(struct scsi_lu *lu, char *image,
+static int bs_glfs_open(struct scsi_lu *lu, void *priv, char *image,
 			struct bs_open_info *oinfo)
 {
 	char *origp;
@@ -348,6 +353,7 @@ static int bs_glfs_open(struct scsi_lu *lu, char *image,
 	glfs_t *fs;
 	glfs_fd_t *gfd;
 	struct stat st;
+	struct active_glfs *glfs = glfs_priv(priv);
 	int ret;
 
 	origp = parse_imagepath(image, &volname, &pathname, &servername);
@@ -375,13 +381,13 @@ static int bs_glfs_open(struct scsi_lu *lu, char *image,
 	if (ret)
 		goto close_gfd;
 
-	GFSP(lu)->fs = fs;
-	GFSP(lu)->gfd = gfd;
+	glfs->fs = fs;
+	glfs->gfd = gfd;
 
 	oinfo->size = (long) st.st_size;
 
-	if (GFSP(lu)->logfile)
-		glfs_set_logging(fs, GFSP(lu)->logfile, GFSP(lu)->loglevel);
+	if (glfs->logfile)
+		glfs_set_logging(fs, glfs->logfile, glfs->loglevel);
 
 	free(origp);
 	return 0;
@@ -395,16 +401,18 @@ free_path:
 	return -EIO;
 }
 
-static void bs_glfs_close(struct scsi_lu *lu)
+static void bs_glfs_close(struct scsi_lu *lu, void *priv)
 {
-	if (GFSP(lu)->gfd) {
-		glfs_close(GFSP(lu)->gfd);
-		GFSP(lu)->gfd = NULL;
+	struct active_glfs *glfs = glfs_priv(priv);
+
+	if (glfs->gfd) {
+		glfs_close(glfs->gfd);
+		glfs->gfd = NULL;
 	}
 
-	if (GFSP(lu)->fs) {
-		glfs_fini(GFSP(lu)->fs);
-		GFSP(lu)->fs = NULL;
+	if (glfs->fs) {
+		glfs_fini(glfs->fs);
+		glfs->fs = NULL;
 	}
 }
 
@@ -448,9 +456,10 @@ static int is_opt(const char *opt, char *p)
 	return ret;
 }
 
-static tgtadm_err bs_glfs_init(struct scsi_lu *lu, char *bsopts)
+static tgtadm_err bs_glfs_init(struct scsi_lu *lu, void *priv, char *bsopts)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
+	struct active_glfs *glfs = glfs_priv(priv);
 	char *logfile = NULL;
 	int loglevel = 0;
 	char *sloglevel;
@@ -464,18 +473,18 @@ static tgtadm_err bs_glfs_init(struct scsi_lu *lu, char *bsopts)
 		}
 	}
 
-	GFSP(lu)->logfile = logfile;
-	GFSP(lu)->loglevel = loglevel;
+	glfs->logfile = logfile;
+	glfs->loglevel = loglevel;
 
 	return bs_thread_open(info, bs_glfs_request, nr_iothreads);
 }
 
-static void bs_glfs_exit(struct scsi_lu *lu)
+static void bs_glfs_exit(struct scsi_lu *lu, void *priv)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
 
 	bs_thread_close(info);
-	free(GFSP(lu)->logfile);
+	free(glfs_priv(priv)->logfile);
 }
 
 static struct backingstore_template glfs_bst = {

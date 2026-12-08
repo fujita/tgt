@@ -53,7 +53,12 @@ struct active_rbd {
 };
 
 /* active_rbd is allocated just after the bs_thread_info */
-#define RBDP(lu)	((struct active_rbd *)(BS_THREAD_I(lu) + 1))
+static struct active_rbd *rbd_priv(void *priv)
+{
+	return (struct active_rbd *)((struct bs_thread_info *)priv + 1);
+}
+
+#define RBDP(lu)	rbd_priv(bs_priv(lu))
 
 /*
  * Split a copy of path into pool, image and snap. The caller frees the
@@ -351,7 +356,7 @@ verify:
 }
 
 
-static int bs_rbd_open(struct scsi_lu *lu, char *path,
+static int bs_rbd_open(struct scsi_lu *lu, void *priv, char *path,
 		       struct bs_open_info *oinfo)
 {
 	int ret;
@@ -360,7 +365,7 @@ static int bs_rbd_open(struct scsi_lu *lu, char *path,
 	char *poolname;
 	char *imagename;
 	char *snapname;
-	struct active_rbd *rbd = RBDP(lu);
+	struct active_rbd *rbd = rbd_priv(priv);
 
 	origp = parse_imagepath(path, &poolname, &imagename, &snapname);
 	if (!origp)
@@ -404,9 +409,9 @@ free_path:
 	return ret;
 }
 
-static void bs_rbd_close(struct scsi_lu *lu)
+static void bs_rbd_close(struct scsi_lu *lu, void *priv)
 {
-	struct active_rbd *rbd = RBDP(lu);
+	struct active_rbd *rbd = rbd_priv(priv);
 
 	if (rbd->rbd_image) {
 		rbd_close(rbd->rbd_image);
@@ -458,12 +463,12 @@ static int is_opt(const char *opt, char *p)
 }
 
 
-static tgtadm_err bs_rbd_init(struct scsi_lu *lu, char *bsopts)
+static tgtadm_err bs_rbd_init(struct scsi_lu *lu, void *priv, char *bsopts)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
 	tgtadm_err ret = TGTADM_UNKNOWN_ERR;
 	int rados_ret;
-	struct active_rbd *rbd = RBDP(lu);
+	struct active_rbd *rbd = rbd_priv(priv);
 	char *confname = NULL;
 	char *clientid = NULL;
 	char *virsecretuuid = NULL;
@@ -612,10 +617,10 @@ fail:
 	return ret;
 }
 
-static void bs_rbd_exit(struct scsi_lu *lu)
+static void bs_rbd_exit(struct scsi_lu *lu, void *priv)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
-	struct active_rbd *rbd = RBDP(lu);
+	struct bs_thread_info *info = priv;
+	struct active_rbd *rbd = rbd_priv(priv);
 
 	/* do this first to try to be sure there's no outstanding I/O */
 	bs_thread_close(info);

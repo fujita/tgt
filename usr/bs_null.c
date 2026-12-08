@@ -36,7 +36,7 @@ int bs_null_cmd_submit(struct scsi_cmd *cmd)
 	return 0;
 }
 
-static int bs_null_open(struct scsi_lu *lu, char *path,
+static int bs_null_open(struct scsi_lu *lu, void *priv, char *path,
 			struct bs_open_info *oinfo)
 {
 	oinfo->size = NULL_BS_DEV_SIZE;
@@ -44,7 +44,7 @@ static int bs_null_open(struct scsi_lu *lu, char *path,
 	return 0;
 }
 
-static void bs_null_close(struct scsi_lu *lu)
+static void bs_null_close(struct scsi_lu *lu, void *priv)
 {
 }
 

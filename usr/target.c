@@ -428,7 +428,7 @@ static int lu_backing_open(struct scsi_lu *lu, char *path)
 		.physical_blk_size = 0,
 	};
 
-	if (lu->bst->bs_open(lu, path, &oinfo))
+	if (lu->bst->bs_open(lu, bs_priv(lu), path, &oinfo))
 		return -1;
 
 	lu->fd = oinfo.fd;
@@ -455,7 +455,7 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 		if (ret)
 			return ret;
 
-		lu->bst->bs_close(lu);
+		lu->bst->bs_close(lu, bs_priv(lu));
 		free(lu->path);
 		lu->fd = 0;
 		lu->size = 0;
@@ -696,7 +696,7 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	if (lu->bst->bs_init) {
 		if (bsopts)
 			dprintf("bsopts=%s\n", bsopts);
-		adm_err = lu->bst->bs_init(lu, bsopts);
+		adm_err = lu->bst->bs_init(lu, bs_priv(lu), bsopts);
 		if (adm_err)
 			goto fail_lu_init;
 	}
@@ -761,7 +761,7 @@ out:
 
 fail_bs_init:
 	if (lu->bst->bs_exit)
-		lu->bst->bs_exit(lu);
+		lu->bst->bs_exit(lu, bs_priv(lu));
 fail_lu_init:
 	free(lu);
 	goto out;
@@ -795,11 +795,11 @@ tgtadm_err tgt_device_destroy(int tid, uint64_t lun, int force)
 
 	if (lu->path) {
 		free(lu->path);
-		lu->bst->bs_close(lu);
+		lu->bst->bs_close(lu, bs_priv(lu));
 	}
 
 	if (lu->bst->bs_exit)
-		lu->bst->bs_exit(lu);
+		lu->bst->bs_exit(lu, bs_priv(lu));
 
 	list_for_each_entry(itn, &target->it_nexus_list, nexus_siblings) {
 		list_for_each_entry_safe(itn_lu, next, &itn->itn_itl_info_list,
@@ -901,7 +901,7 @@ tgtadm_err dtd_load_unload(int tid, uint64_t lun, int load, char *file)
 		return TGTADM_LUN_ACTIVE;
 
 	if (lu->path) {
-		lu->bst->bs_close(lu);
+		lu->bst->bs_close(lu, bs_priv(lu));
 		free(lu->path);
 		lu->path = NULL;
 	}

@@ -416,7 +416,7 @@ verify:
 	}
 }
 
-static int bs_rdwr_open(struct scsi_lu *lu, char *path,
+static int bs_rdwr_open(struct scsi_lu *lu, void *priv, char *path,
 			struct bs_open_info *oinfo)
 {
 	uint32_t physical_blk_size = 0;
@@ -436,7 +436,7 @@ static int bs_rdwr_open(struct scsi_lu *lu, char *path,
 	if (rdwr_fd < 0)
 		return rdwr_fd;
 
-	bs_rdwr_priv(lu)->size = rdwr_size;
+	((struct bs_rdwr_info *)priv)->size = rdwr_size;
 	oinfo->fd = rdwr_fd;
 	oinfo->size = rdwr_size;
 	oinfo->writable = writable;
@@ -444,21 +444,21 @@ static int bs_rdwr_open(struct scsi_lu *lu, char *path,
 	return 0;
 }
 
-static void bs_rdwr_close(struct scsi_lu *lu)
+static void bs_rdwr_close(struct scsi_lu *lu, void *priv)
 {
 	close(lu->fd);
 }
 
-static tgtadm_err bs_rdwr_init(struct scsi_lu *lu, char *bsopts)
+static tgtadm_err bs_rdwr_init(struct scsi_lu *lu, void *priv, char *bsopts)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
 
 	return bs_thread_open(info, bs_rdwr_request, nr_iothreads);
 }
 
-static void bs_rdwr_exit(struct scsi_lu *lu)
+static void bs_rdwr_exit(struct scsi_lu *lu, void *priv)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
 
 	bs_thread_close(info);
 }

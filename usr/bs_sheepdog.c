@@ -1393,10 +1393,10 @@ static void bs_sheepdog_request(struct scsi_cmd *cmd)
 		inflight_release(ai, &myself);
 }
 
-static int bs_sheepdog_open(struct scsi_lu *lu, char *path,
+static int bs_sheepdog_open(struct scsi_lu *lu, void *priv, char *path,
 			    struct bs_open_info *oinfo)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
 	struct sheepdog_access_info *ai =
 		(struct sheepdog_access_info *)(info + 1);
 	int ret;
@@ -1410,18 +1410,19 @@ static int bs_sheepdog_open(struct scsi_lu *lu, char *path,
 	return 0;
 }
 
-static void bs_sheepdog_close(struct scsi_lu *lu)
+static void bs_sheepdog_close(struct scsi_lu *lu, void *priv)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
 	struct sheepdog_access_info *ai =
 		(struct sheepdog_access_info *)(info + 1);
 
 	sd_close(ai);
 }
 
-static tgtadm_err bs_sheepdog_init(struct scsi_lu *lu, char *bsopts)
+static tgtadm_err bs_sheepdog_init(struct scsi_lu *lu, void *priv,
+				   char *bsopts)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
 	struct sheepdog_access_info *ai =
 		(struct sheepdog_access_info *)(info + 1);
 
@@ -1433,9 +1434,9 @@ static tgtadm_err bs_sheepdog_init(struct scsi_lu *lu, char *bsopts)
 	return bs_thread_open(info, bs_sheepdog_request, nr_iothreads);
 }
 
-static void bs_sheepdog_exit(struct scsi_lu *lu)
+static void bs_sheepdog_exit(struct scsi_lu *lu, void *priv)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
 	struct sheepdog_access_info *ai =
 		(struct sheepdog_access_info *)(info + 1);
 

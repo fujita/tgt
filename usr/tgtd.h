@@ -233,12 +233,15 @@ struct backingstore_template {
 	 *
 	 * When bs_open() fails, it releases what it has acquired and
 	 * returns nonzero. The caller ignores *oinfo then.
+	 *
+	 * priv is the private data of the backing store, bs_datasize
+	 * bytes. These four functions use priv, not bs_priv(lu).
 	 */
-	int (*bs_open)(struct scsi_lu *dev, char *path,
+	int (*bs_open)(struct scsi_lu *lu, void *priv, char *path,
 		       struct bs_open_info *oinfo);
-	void (*bs_close)(struct scsi_lu *dev);
-	tgtadm_err (*bs_init)(struct scsi_lu *dev, char *bsopts);
-	void (*bs_exit)(struct scsi_lu *dev);
+	void (*bs_close)(struct scsi_lu *lu, void *priv);
+	tgtadm_err (*bs_init)(struct scsi_lu *lu, void *priv, char *bsopts);
+	void (*bs_exit)(struct scsi_lu *lu, void *priv);
 	int (*bs_cmd_submit)(struct scsi_cmd *cmd);
 	int bs_oflags_supported;
 	/* The backing store supports thin provisioning (UNMAP). */

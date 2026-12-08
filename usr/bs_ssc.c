@@ -690,13 +690,13 @@ static void tape_rdwr_request(struct scsi_cmd *cmd)
 			cmd, cmd->scb[0], ret, length, cmd->offset);
 }
 
-static tgtadm_err bs_ssc_init(struct scsi_lu *lu, char *bsopts)
+static tgtadm_err bs_ssc_init(struct scsi_lu *lu, void *priv, char *bsopts)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
 	return bs_thread_open(info, tape_rdwr_request, 1);
 }
 
-static int bs_ssc_open(struct scsi_lu *lu, char *path,
+static int bs_ssc_open(struct scsi_lu *lu, void *priv, char *path,
 		       struct bs_open_info *oinfo)
 {
 	struct ssc_info *ssc;
@@ -706,7 +706,7 @@ static int bs_ssc_open(struct scsi_lu *lu, char *path,
 	uint64_t ssc_size;
 	struct blk_header_info *h;
 
-	ssc = bs_ssc_priv(lu);
+	ssc = &((struct bs_ssc_info *)priv)->ssc;
 
 	ssc_fd = backed_file_open(path, O_RDWR | O_LARGEFILE, &ssc_size,
 				  NULL);
@@ -767,13 +767,13 @@ close_fd:
 	return -1;
 }
 
-static void bs_ssc_exit(struct scsi_lu *lu)
+static void bs_ssc_exit(struct scsi_lu *lu, void *priv)
 {
-	struct bs_thread_info *info = BS_THREAD_I(lu);
+	struct bs_thread_info *info = priv;
 	bs_thread_close(info);
 }
 
-static void bs_ssc_close(struct scsi_lu *lu)
+static void bs_ssc_close(struct scsi_lu *lu, void *priv)
 {
 	dprintf("##### Close #####\n");
 	close(lu->fd);

@@ -316,10 +316,10 @@ retry_getevts:
 	}
 }
 
-static int bs_aio_open(struct scsi_lu *lu, char *path,
+static int bs_aio_open(struct scsi_lu *lu, void *priv, char *path,
 		       struct bs_open_info *oinfo)
 {
-	struct bs_aio_info *info = BS_AIO_I(lu);
+	struct bs_aio_info *info = priv;
 	uint32_t physical_blk_size = 0;
 	uint64_t aio_size;
 	bool writable = true;
@@ -353,14 +353,14 @@ static int bs_aio_open(struct scsi_lu *lu, char *path,
 	return 0;
 }
 
-static void bs_aio_close(struct scsi_lu *lu)
+static void bs_aio_close(struct scsi_lu *lu, void *priv)
 {
 	close(lu->fd);
 }
 
-static tgtadm_err bs_aio_init(struct scsi_lu *lu, char *bsopts)
+static tgtadm_err bs_aio_init(struct scsi_lu *lu, void *priv, char *bsopts)
 {
-	struct bs_aio_info *info = BS_AIO_I(lu);
+	struct bs_aio_info *info = priv;
 	int i, ret, afd;
 
 	memset(info, 0, sizeof(*info));
@@ -403,9 +403,9 @@ close_ctx:
 	return TGTADM_UNKNOWN_ERR;
 }
 
-static void bs_aio_exit(struct scsi_lu *lu)
+static void bs_aio_exit(struct scsi_lu *lu, void *priv)
 {
-	struct bs_aio_info *info = BS_AIO_I(lu);
+	struct bs_aio_info *info = priv;
 
 	tgt_event_del(info->evt_fd);
 	close(info->evt_fd);

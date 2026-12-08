@@ -255,7 +255,7 @@ static int init_sg_device(int fd)
 	return 0;
 }
 
-static int bs_sg_open(struct scsi_lu *lu, char *path,
+static int bs_sg_open(struct scsi_lu *lu, void *priv, char *path,
 		      struct bs_open_info *oinfo)
 {
 	int sg_fd, err;
@@ -291,7 +291,7 @@ close_fd:
 	return err;
 }
 
-static void bs_sg_close(struct scsi_lu *lu)
+static void bs_sg_close(struct scsi_lu *lu, void *priv)
 {
 	tgt_event_del(lu->fd);
 	close(lu->fd);
