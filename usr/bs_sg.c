@@ -39,6 +39,7 @@
 #include <scsi/sg.h>
 
 #include "list.h"
+#include "parser.h"
 #include "util.h"
 #include "tgtd.h"
 #include "scsi.h"
@@ -336,10 +337,71 @@ static void bs_sg_lu_init(struct scsi_lu *lu)
 	spc_lu_init(lu);
 }
 
+enum {
+	Opt_removable, Opt_err,
+};
+
+static match_table_t sg_tokens = {
+	{Opt_removable, "removable=%s"},
+	{Opt_err, NULL},
+};
+
+/*
+ * Whether params ask to make the LU removable. params is a copy, which
+ * strsep() changes.
+ */
+static bool sg_params_removable(char *params)
+{
+	char *p, buf[16];
+	bool removable = false;
+
+	/* As lu_config() does */
+	if (!strncmp("targetOps", params, 9))
+		params += 10;
+
+	while ((p = strsep(&params, ",")) != NULL) {
+		substring_t args[MAX_OPT_ARGS];
+
+		if (match_token(p, sg_tokens, args) != Opt_removable)
+			continue;
+		match_strncpy(buf, &args[0], sizeof(buf));
+		if (atoi(buf))
+			removable = true;
+	}
+	return removable;
+}
+
+static tgtadm_err bs_sg_lu_config(struct scsi_lu *lu, char *params)
+{
+	char *copy;
+	bool removable;
+
+	if (!params)
+		return spc_lu_config(lu, params);
+
+	/*
+	 * A pt LU sends every command to its device, so tgtd cannot
+	 * change the medium of it. Check params before spc_lu_config()
+	 * applies any of them, so that removable=1 followed by path=
+	 * cannot change the device.
+	 */
+	copy = strdup(params);
+	if (!copy)
+		return TGTADM_NOMEM;
+	removable = sg_params_removable(copy);
+	free(copy);
+	if (removable) {
+		eprintf("a pt LU cannot be removable\n");
+		return TGTADM_INVALID_REQUEST;
+	}
+
+	return spc_lu_config(lu, params);
+}
+
 static struct device_type_template sg_template = {
 	.type			= TYPE_PT,
 	.lu_init		= bs_sg_lu_init,
-	.lu_config		= spc_lu_config,
+	.lu_config		= bs_sg_lu_config,
 	.lu_online		= spc_lu_online,
 	.lu_offline		= spc_lu_offline,
 	.lu_exit		= spc_lu_exit,

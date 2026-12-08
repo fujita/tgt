@@ -327,6 +327,10 @@ tgtadm --lld iscsi --mode logicalunit --op update \
 	    backing store, because a device that is not removable always
 	    has its medium.
           </para>
+          <para>
+	    A passthrough (pt) device cannot be removable. It sends every
+	    command to its device, so tgtd cannot change its medium.
+          </para>
         </listitem>
       </varlistentry>
 

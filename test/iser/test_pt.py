@@ -319,6 +319,28 @@ class PtTest(TgtTestCase):
         self.assertNewLunFails(16, "/dev/vda", "--device-type", "pt",
                                "--bstype", "sg")
 
+    def test_pt_is_not_removable(self):
+        """A pt LU sends every command to its device, so it cannot be
+        removable, and path= cannot change its device."""
+        def update(params):
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", 2, "--lun", 1, "--params", params)
+
+        with self.assertRaises(RuntimeError):
+            update("removable=1")
+        with self.assertRaises(RuntimeError):
+            update("path=" + self.cd_sg)
+        # Nothing in the params is applied, so path= does not change the
+        # device either.
+        with self.assertRaises(RuntimeError):
+            update("removable=1,online=0,path=" + self.cd_sg)
+        update("removable=0")
+        out = self.tgtd.tgtadm("--op", "show", "--mode", "target")
+        lun1 = out.split("Target 2: ", 1)[1].split("Target 3: ", 1)[0] \
+            .split("LUN: 1\n", 1)[1]
+        self.assertIn("Removable media: No\n", lun1)
+        self.assertIn(f"Backing store path: {self.disk_sg}\n", lun1)
+
     def test_bsg_bstype_is_gone(self):
         bsg = os.path.join("/dev/bsg", os.listdir("/dev/bsg")[0])
         self.assertNewLunFails(17, bsg, "--device-type", "pt",
