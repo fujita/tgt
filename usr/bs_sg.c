@@ -38,7 +38,6 @@
 #include <sys/epoll.h>
 #include <scsi/sg.h>
 
-#include "bsg.h" /* Copied from include/linux/bsg.h */
 #include "list.h"
 #include "util.h"
 #include "tgtd.h"
@@ -123,52 +122,6 @@ static int set_cmd_failed(struct scsi_cmd *cmd)
 	return result;
 }
 
-static int bs_bsg_cmd_submit(struct scsi_cmd *cmd)
-{
-	struct scsi_lu *dev = cmd->dev;
-	int fd = dev->fd;
-	struct sg_io_v4 io_hdr;
-	int err = 0;
-
-	memset(&io_hdr, 0, sizeof(io_hdr));
-	/*
-	 * Following linux/include/linux/bsg.h
-	 */
-	/* [i] 'Q' to differentiate from v3 */
-	io_hdr.guard = 'Q';
-	io_hdr.protocol = BSG_PROTOCOL_SCSI;
-	io_hdr.subprotocol = BSG_SUB_PROTOCOL_SCSI_CMD;
-	io_hdr.request_len = cmd->scb_len;
-	io_hdr.request = (unsigned long )cmd->scb;
-
-	io_hdr.dout_xfer_len = scsi_get_out_edtl(cmd);
-	io_hdr.dout_xferp = (unsigned long)scsi_get_out_buffer(cmd);
-	io_hdr.din_xfer_len = scsi_get_in_edtl(cmd);
-	io_hdr.din_xferp = (unsigned long)scsi_get_in_buffer(cmd);
-
-	io_hdr.max_response_len = sizeof(cmd->sense_buffer);
-	/* SCSI: (auto)sense data */
-	io_hdr.response = (unsigned long)cmd->sense_buffer;
-	/* Using the same 2000 millisecond timeout.. */
-	io_hdr.timeout = sg_timeout;
-	/* [i->o] unused internally */
-	io_hdr.usr_ptr = (unsigned long)cmd;
-	dprintf("[%d] Set io_hdr->usr_ptr from cmd: %p\n", getpid(), cmd);
-	/* Bsg does Q_AT_HEAD by default */
-	io_hdr.flags |= BSG_FLAG_Q_AT_TAIL;
-
-	dprintf("[%d] Calling graceful_write for CDB: 0x%02x\n", getpid(), cmd->scb[0]);
-	err = graceful_write(fd, &io_hdr, sizeof(io_hdr));
-	if (!err)
-		set_cmd_async(cmd);
-	else {
-		eprintf("failed to start cmd 0x%p\n", cmd);
-		return set_cmd_failed(cmd);
-	}
-
-	return 0;
-}
-
 static void bs_sg_cmd_setup(struct sg_io_hdr *hdr,
 			   unsigned char *cmd, int cmd_len,
 			   void *data, int data_len, int direction,
@@ -230,50 +183,6 @@ static int bs_sg_cmd_submit(struct scsi_cmd *cmd)
 	return 0;
 }
 
-static void bs_bsg_cmd_complete(int fd, int events, void *data)
-{
-	struct sg_io_v4 io_hdr;
-	struct scsi_cmd *cmd;
-	int err;
-
-	dprintf("[%d] bs_bsg_cmd_complete() called!\n", getpid());
-	memset(&io_hdr, 0, sizeof(io_hdr));
-	/* [i] 'Q' to differentiate from v3 */
-	io_hdr.guard = 'Q';
-
-	err = graceful_read(fd, &io_hdr, sizeof(io_hdr));
-	if (err)
-		return;
-
-	cmd = (struct scsi_cmd *)(unsigned long)io_hdr.usr_ptr;
-	dprintf("BSG Using cmd: %p for io_hdr.usr_ptr\n", cmd);
-	/*
-	 * Check SCSI: command completion status
-	 * */
-	if (!io_hdr.device_status) {
-		uint32_t actual_len;
-
-		if (io_hdr.dout_resid) {
-			actual_len = scsi_get_out_edtl(cmd) - io_hdr.dout_resid;
-			scsi_set_out_resid_by_actual(cmd, actual_len);
-		}
-		if (io_hdr.din_resid) {
-			actual_len = scsi_get_in_edtl(cmd) - io_hdr.din_resid;
-			scsi_set_in_resid_by_actual(cmd, actual_len);
-		}
-	} else {
-		/*
-		 * NAB: Used by linux/block/bsg.c:bsg_ioctl(), is this
-		 * right..?
-		 */
-		cmd->sense_len = SCSI_SENSE_BUFFERSIZE;
-		scsi_set_out_resid_by_actual(cmd, 0);
-		scsi_set_in_resid_by_actual(cmd, 0);
-	}
-
-	target_cmd_io_done(cmd, io_hdr.device_status);
-}
-
 static void bs_sg_cmd_complete(int fd, int events, void *data)
 {
 	struct sg_io_hdr io_hdr;
@@ -305,32 +214,6 @@ static void bs_sg_cmd_complete(int fd, int events, void *data)
 	target_cmd_io_done(cmd, io_hdr.status);
 }
 
-static int get_bsg_major(char *path)
-{
-	FILE *devfd;
-	int majorno, n;
-	char dev[64];
-	char tmp[16];
-
-	sscanf(path, "/dev/bsg/%s", tmp);
-	sprintf(dev, "/sys/class/bsg/%s/dev", tmp);
-	devfd = fopen(dev, "r");
-	if (!devfd) {
-		eprintf("%s open failed errno: %d\n", dev, errno);
-		return -1;
-	}
-	n = fscanf(devfd, "%d:", &majorno);
-	fclose(devfd);
-	if (n != 1) {
-		if (n < 0)
-			eprintf("reading major from %s failed errno: %d\n", dev, errno);
-		else
-			eprintf("reading major from %s failed: invalid input\n", dev);
-		return -1;
-	}
-	return majorno;
-}
-
 static int chk_sg_device(char *path)
 {
 	struct stat st;
@@ -345,35 +228,8 @@ static int chk_sg_device(char *path)
 		return -1;
 	}
 
-	/* Check for SG_IO major first.. */
-	if (major(st.st_rdev) == SCSI_GENERIC_MAJOR)
-		return 0;
-
-	if (!strncmp("/dev/bsg", path, 8)) {
-		if (major(st.st_rdev) == get_bsg_major(path))
-			return 1;
-	}
-
-	return -1;
-}
-
-static int init_bsg_device(int fd)
-{
-	int t, err;
-
-	err = ioctl(fd, SG_GET_COMMAND_Q, &t);
-	if (err < 0) {
-		eprintf("SG_GET_COMMAND_Q for bsd failed: %d\n", err);
+	if (major(st.st_rdev) != SCSI_GENERIC_MAJOR)
 		return -1;
-	}
-	eprintf("bsg: Using max_queue: %d\n", t);
-
-	t = BS_SG_RESVD_SZ;
-	err = ioctl(fd, SG_SET_RESERVED_SIZE, &t);
-	if (err < 0) {
-		eprintf("SG_SET_RESERVED_SIZE errno: %d\n", errno);
-		return -1;
-	}
 
 	return 0;
 }
@@ -434,11 +290,9 @@ static tgtadm_err bs_sg_init(struct scsi_lu *lu, char *bsopts)
 static int bs_sg_open(struct scsi_lu *lu, char *path,
 		      struct bs_open_info *oinfo)
 {
-	void (*cmd_complete)(int, int, void *) = NULL;
-	int sg_fd, err, bsg = 0;
+	int sg_fd, err;
 
-	bsg = chk_sg_device(path);
-	if (bsg < 0) {
+	if (chk_sg_device(path)) {
 		eprintf("Not recognized %s as an SG device\n", path);
 		return -EINVAL;
 	}
@@ -449,19 +303,13 @@ static int bs_sg_open(struct scsi_lu *lu, char *path,
 		return sg_fd;
 	}
 
-	if (bsg) {
-		cmd_complete = &bs_bsg_cmd_complete;
-		err = init_bsg_device(sg_fd);
-	} else {
-		cmd_complete = &bs_sg_cmd_complete;
-		err = init_sg_device(sg_fd);
-	}
+	err = init_sg_device(sg_fd);
 	if (err) {
 		eprintf("Failed to initialize sg device %s\n", path);
 		goto close_fd;
 	}
 
-	err = tgt_event_add(sg_fd, EPOLLIN, cmd_complete, NULL);
+	err = tgt_event_add(sg_fd, EPOLLIN, bs_sg_cmd_complete, NULL);
 	if (err) {
 		eprintf("Failed to add sg device event %s\n", path);
 		goto close_fd;
@@ -494,15 +342,6 @@ static struct backingstore_template sg_bst = {
 	.bs_cmd_submit		= bs_sg_cmd_submit,
 };
 
-static struct backingstore_template bsg_bst = {
-	.bs_name		= "bsg",
-	.bs_datasize		= 0,
-	.bs_init		= bs_sg_init,
-	.bs_open		= bs_sg_open,
-	.bs_close		= bs_sg_close,
-	.bs_cmd_submit		= bs_bsg_cmd_submit,
-};
-
 static struct device_type_template sg_template = {
 	.type			= TYPE_PT,
 	.lu_init		= bs_sg_lu_init,
@@ -516,6 +355,5 @@ static struct device_type_template sg_template = {
 __attribute__((constructor)) static void bs_sg_constructor(void)
 {
 	register_backingstore_template(&sg_bst);
-	register_backingstore_template(&bsg_bst);
 	device_type_register(&sg_template);
 }

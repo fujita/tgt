@@ -300,7 +300,7 @@ struct registration {
  *   sheepdog        struct bs_thread_info, then
  *                   struct sheepdog_access_info
  *   aio             struct bs_aio_info
- *   null, sg, bsg   none
+ *   null, sg        none
  *
  * A backing store that uses worker threads puts struct bs_thread_info
  * first, because bs_thread_cmd_submit() finds it with BS_THREAD_I().

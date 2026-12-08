@@ -14,7 +14,7 @@ Tgt supports the following methods for accessing local storage:
   system calls.
 - null, discards all data and reads zeroes.
 - ssc, SCSI tape support.
-- sg and bsg, SCSI pass-through.
+- sg, SCSI pass-through.
 - glfs, the GlusterFS network filesystem.
 - rbd, Ceph's distributed-storage RADOS Block Device.
 - sheepdog, a distributed object storage system.
