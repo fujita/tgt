@@ -193,7 +193,6 @@ struct device_type_template {
 	tgtadm_err (*lu_config)(struct scsi_lu *lu, char *args);
 	tgtadm_err (*lu_online)(struct scsi_lu *lu);
 	tgtadm_err (*lu_offline)(struct scsi_lu *lu);
-	int (*cmd_passthrough)(int, struct scsi_cmd *);
 
 	struct device_type_operations ops[NR_SCSI_OPCODES];
 
@@ -349,18 +348,6 @@ struct scsi_lu {
 	struct list_head registration_list;
 	uint32_t prgeneration;
 	struct registration *pr_holder;
-
-	/*
-	 * Used internally for usr/target.c:target_cmd_perform() and with
-	 * passthrough CMD processing with
-	 * struct device_type_template->cmd_passthrough().
-	 */
-	int (*cmd_perform)(int, struct scsi_cmd *);
-	/*
-	 * Used internally for usr/target.c:__cmd_done() and with
-	 * passthrough CMD processing with __cmd_done_passthrough()
-	 */
-	void (*cmd_done)(struct target *, struct scsi_cmd *);
 };
 
 /* The private data of the device type of a logical unit. */
@@ -446,10 +433,7 @@ extern void tgt_remove_sched_event(struct event_data *evt);
 
 extern int tgt_event_modify(int fd, int events);
 extern int target_cmd_queue(int tid, struct scsi_cmd *cmd);
-extern int target_cmd_perform(int tid, struct scsi_cmd *cmd);
-extern int target_cmd_perform_passthrough(int tid, struct scsi_cmd *cmd);
 extern void target_cmd_done(struct scsi_cmd *cmd);
-extern void __cmd_done_passthrough(struct target *target, struct scsi_cmd *cmd);
 
 extern enum mgmt_req_result target_mgmt_request(int tid, uint64_t itn_id,
 						uint64_t req_id, int function,

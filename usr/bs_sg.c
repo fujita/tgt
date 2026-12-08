@@ -49,6 +49,11 @@
 
 static unsigned int sg_timeout = 30 * 1000; /* 30 seconds */
 
+/*
+ * The sg backing store. It sends a command to the sg device with write()
+ * and gets the completion with read() when epoll reports it.
+ */
+
 static int graceful_read(int fd, void *p_read, int to_read)
 {
 	int err;
@@ -87,27 +92,6 @@ static int graceful_write(int fd, void *p_write, int to_write)
 		}
 	}
 	return 0;
-}
-
-static int bs_sg_rw(int host_no, struct scsi_cmd *cmd)
-{
-	int ret;
-	unsigned char key = ILLEGAL_REQUEST;
-	uint16_t asc = ASC_LUN_NOT_SUPPORTED;
-
-	ret = cmd->dev->bst->bs_cmd_submit(cmd);
-	if (ret) {
-		key = HARDWARE_ERROR;
-		asc = ASC_INTERNAL_TGT_FAILURE;
-	} else
-		return SAM_STAT_GOOD;
-
-	cmd->offset = 0;
-	scsi_set_in_resid_by_actual(cmd, 0);
-	scsi_set_out_resid_by_actual(cmd, 0);
-
-	sense_data_build(cmd, key, asc);
-	return SAM_STAT_CHECK_CONDITION;
 }
 
 static int set_cmd_failed(struct scsi_cmd *cmd)
@@ -271,22 +255,6 @@ static int init_sg_device(int fd)
 	return 0;
 }
 
-static tgtadm_err bs_sg_init(struct scsi_lu *lu, char *bsopts)
-{
-	/*
-	 * Setup struct scsi_lu->cmd_perform() passthrough pointer
-	 * (if available) for the underlying device type.
-	 */
-	lu->cmd_perform = &target_cmd_perform_passthrough;
-
-	/*
-	 * Setup struct scsi_lu->cmd_done() passthrough pointer using
-	 * usr/target.c:__cmd_done_passthrough().
-	 */
-	lu->cmd_done = &__cmd_done_passthrough;
-	return TGTADM_SUCCESS;
-}
-
 static int bs_sg_open(struct scsi_lu *lu, char *path,
 		      struct bs_open_info *oinfo)
 {
@@ -328,19 +296,44 @@ static void bs_sg_close(struct scsi_lu *lu)
 	close(lu->fd);
 }
 
-static void bs_sg_lu_init(struct scsi_lu *lu)
-{
-	spc_lu_init(lu);
-}
-
 static struct backingstore_template sg_bst = {
 	.bs_name		= "sg",
 	.bs_datasize		= 0,
-	.bs_init		= bs_sg_init,
 	.bs_open		= bs_sg_open,
 	.bs_close		= bs_sg_close,
 	.bs_cmd_submit		= bs_sg_cmd_submit,
 };
+
+/*
+ * The pt device type. Every command goes to the backing store as it is,
+ * so the device behind it answers the command.
+ */
+
+static int bs_sg_rw(int host_no, struct scsi_cmd *cmd)
+{
+	int ret;
+	unsigned char key = ILLEGAL_REQUEST;
+	uint16_t asc = ASC_LUN_NOT_SUPPORTED;
+
+	ret = cmd->dev->bst->bs_cmd_submit(cmd);
+	if (ret) {
+		key = HARDWARE_ERROR;
+		asc = ASC_INTERNAL_TGT_FAILURE;
+	} else
+		return SAM_STAT_GOOD;
+
+	cmd->offset = 0;
+	scsi_set_in_resid_by_actual(cmd, 0);
+	scsi_set_out_resid_by_actual(cmd, 0);
+
+	sense_data_build(cmd, key, asc);
+	return SAM_STAT_CHECK_CONDITION;
+}
+
+static void bs_sg_lu_init(struct scsi_lu *lu)
+{
+	spc_lu_init(lu);
+}
 
 static struct device_type_template sg_template = {
 	.type			= TYPE_PT,
@@ -349,11 +342,15 @@ static struct device_type_template sg_template = {
 	.lu_online		= spc_lu_online,
 	.lu_offline		= spc_lu_offline,
 	.lu_exit		= spc_lu_exit,
-	.cmd_passthrough	= bs_sg_rw,
 };
 
 __attribute__((constructor)) static void bs_sg_constructor(void)
 {
+	int i;
+
+	for (i = 0; i < NR_SCSI_OPCODES; i++)
+		sg_template.ops[i].cmd_perform = bs_sg_rw;
+
 	register_backingstore_template(&sg_bst);
 	device_type_register(&sg_template);
 }

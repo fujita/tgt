@@ -515,8 +515,6 @@ static match_table_t device_tokens = {
 	{Opt_err, NULL},
 };
 
-static void __cmd_done(struct target *, struct scsi_cmd *);
-
 tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 		      int backing)
 {
@@ -671,9 +669,6 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	INIT_LIST_HEAD(&lu->mode_pages);
 	lu->prgeneration = 0;
 	lu->pr_holder = NULL;
-
-	lu->cmd_perform = &target_cmd_perform;
-	lu->cmd_done = &__cmd_done;
 
 	lu->logical_blk_shift = 0;
 	if (blocksize) {
@@ -1163,6 +1158,8 @@ static struct it_nexus_lu_info *it_nexus_lu_info_lookup(struct it_nexus *itn,
 	return NULL;
 }
 
+static int target_cmd_perform(int tid, struct scsi_cmd *cmd);
+
 int target_cmd_queue(int tid, struct scsi_cmd *cmd)
 {
 	struct target *target;
@@ -1200,17 +1197,10 @@ int target_cmd_queue(int tid, struct scsi_cmd *cmd)
 	scsi_set_out_resid(cmd, 0);
 	scsi_set_out_transfer_len(cmd, scsi_get_out_edtl(cmd));
 
-	/*
-	 * Call struct scsi_lu->cmd_perform() that will either be setup for
-	 * internal or passthrough CDB processing using 2 functions below.
-	 */
-	return cmd->dev->cmd_perform(tid, cmd);
+	return target_cmd_perform(tid, cmd);
 }
 
-/*
- * Used by all non bs_sg backstores for internal STGT port emulation
- */
-int target_cmd_perform(int tid, struct scsi_cmd *cmd)
+static int target_cmd_perform(int tid, struct scsi_cmd *cmd)
 {
 	struct tgt_cmd_queue *q = &cmd->dev->cmd_queue;
 	int result, enabled = 0;
@@ -1255,30 +1245,6 @@ int target_cmd_perform(int tid, struct scsi_cmd *cmd)
 
 		list_add_tail(&cmd->qlist, &q->queue);
 	}
-
-	return 0;
-}
-
-/*
- * Used by bs_sg for CDB passthrough to STGT LUNs
- */
-int target_cmd_perform_passthrough(int tid, struct scsi_cmd *cmd)
-{
-	int result;
-
-	dprintf("%p %x %" PRIx64 " PT\n", cmd, cmd->scb[0], cmd->dev_id);
-
-	result = cmd->dev->dev_type_template.cmd_passthrough(tid, cmd);
-
-	dprintf("%" PRIx64 " %x %p %p %" PRIu64 " %u %u %d %d\n",
-		cmd->tag, cmd->scb[0], scsi_get_out_buffer(cmd),
-		scsi_get_in_buffer(cmd), cmd->offset,
-		scsi_get_out_edtl(cmd), scsi_get_in_edtl(cmd),
-		result, cmd_async(cmd));
-
-	set_cmd_processed(cmd);
-	if (!cmd_async(cmd))
-		target_cmd_io_done(cmd, result);
 
 	return 0;
 }
@@ -1337,10 +1303,6 @@ static void post_cmd_done(struct tgt_cmd_queue *q)
 	}
 }
 
-/*
- * Used by struct scsi_lu->cmd_done() for normal internal completion
- * (non passthrough)
- */
 static void __cmd_done(struct target *target, struct scsi_cmd *cmd)
 {
 	struct tgt_cmd_queue *q;
@@ -1363,16 +1325,6 @@ static void __cmd_done(struct target *target, struct scsi_cmd *cmd)
 	post_cmd_done(q);
 }
 
-/*
- * Used by struct scsi_lu->cmd_done() for bs_sg (passthrough) completion
- */
-void __cmd_done_passthrough(struct target *target, struct scsi_cmd *cmd)
-{
-	dprintf("%p %p %u %u\n", scsi_get_out_buffer(cmd),
-		scsi_get_in_buffer(cmd), scsi_get_out_edtl(cmd),
-		scsi_get_in_edtl(cmd));
-}
-
 void target_cmd_done(struct scsi_cmd *cmd)
 {
 	struct mgmt_req *mreq;
@@ -1384,7 +1336,7 @@ void target_cmd_done(struct scsi_cmd *cmd)
 		free(mreq);
 	}
 
-	cmd->dev->cmd_done(cmd->c_target, cmd);
+	__cmd_done(cmd->c_target, cmd);
 }
 
 static int abort_cmd(struct target *target, struct mgmt_req *mreq,
@@ -1403,7 +1355,7 @@ static int abort_cmd(struct target *target, struct mgmt_req *mreq,
 		cmd->mreq = mreq;
 		err = -EBUSY;
 	} else {
-		cmd->dev->cmd_done(target, cmd);
+		__cmd_done(target, cmd);
 		target_cmd_io_done(cmd, TASK_ABORTED);
 	}
 	return err;
