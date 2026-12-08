@@ -851,7 +851,8 @@ static void test_close_with_active_cmd(void)
 	lu = container_of(lu_attr_lookup(17, LUN), struct scsi_lu, attrs);
 	snprintf(params, sizeof(params), "path=%s", disk_image);
 
-	/* Change the path. */
+	/* Change the path. Only a removable LU can do it. */
+	CHECK(!unit_lu_update(17, LUN, "removable=1"));
 	CHECK(!unit_lu_update(17, LUN, "online=0"));
 	lu->cmd_queue.active_cmd++;
 	CHECK_EQ(unit_lu_update(17, LUN, params), TGTADM_LUN_ACTIVE);
@@ -860,7 +861,6 @@ static void test_close_with_active_cmd(void)
 	CHECK(!unit_lu_update(17, LUN, params));
 
 	/* Unload the media. */
-	CHECK(!unit_lu_update(17, LUN, "removable=1"));
 	lu->cmd_queue.active_cmd++;
 	CHECK_EQ(dtd_check_removable(17, LUN), TGTADM_LUN_ACTIVE);
 	CHECK_EQ(dtd_load_unload(17, LUN, 0, NULL), TGTADM_LUN_ACTIVE);

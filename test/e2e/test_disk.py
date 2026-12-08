@@ -597,7 +597,8 @@ class DiskTest(TgtTestCase):
         def change_path(lun, size):
             img = self.tgtd.path(f"disk{tid}-{lun}-new.img")
             make_image(img, size)
-            for params in ("online=0", "path=" + img, "online=1"):
+            for params in ("removable=1", "online=0", "path=" + img,
+                           "online=1"):
                 self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
                                  "--tid", tid, "--lun", lun,
                                  "--params", params)
@@ -797,6 +798,68 @@ class DiskTest(TgtTestCase):
             with self.subTest(bstype=bstype):
                 with self.assertRaises(RuntimeError):
                     self.tgtd.new_lun(8, lun, img, "--bstype", bstype)
+
+    def test_path_needs_removable(self):
+        """path= changes the medium, so a non-removable LU refuses it."""
+        tid = 12
+        self.tgtd.new_target(tid, "iqn.2026-12.org.tgt.test:disk-path")
+        self.addCleanup(self.delete_target, tid)
+        img = self.tgtd.path("disk12-1.img")
+        new = self.tgtd.path("disk12-1-new.img")
+        make_image(img, BLOCKS * BLOCK)
+        make_image(new, 2 * BLOCKS * BLOCK)
+        self.tgtd.new_lun(tid, 1, img)
+
+        def update(params):
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", tid, "--lun", 1, "--params", params)
+
+        update("online=0")
+        with self.assertRaises(RuntimeError):
+            update("path=" + new)
+        self.assertIn("Backing store path: " + img,
+                      self.tgtd.tgtadm("--op", "show", "--mode", "target"))
+        # A removable LU can change it.
+        update("removable=1")
+        update("path=" + new)
+        update("online=1")
+        self.assertIn("Backing store path: " + new,
+                      self.tgtd.tgtadm("--op", "show", "--mode", "target"))
+
+    def test_removable_off_needs_medium(self):
+        """removable=0 fails while the LU has no medium."""
+        tid = 13
+        target = "iqn.2026-12.org.tgt.test:disk-no-medium"
+        self.tgtd.new_target(tid, target)
+        self.addCleanup(self.delete_target, tid)
+        img = self.tgtd.path("disk13-1.img")
+        make_image(img, BLOCKS * BLOCK)
+        # Without a backing store, the LU is removable and has no medium.
+        self.tgtd.tgtadm("--op", "new", "--mode", "logicalunit",
+                         "--tid", tid, "--lun", 1, "--device-type", "disk")
+
+        def update(lun, params):
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", tid, "--lun", lun, "--params", params)
+
+        with self.assertRaises(RuntimeError):
+            update(1, "removable=0")
+        with self.assertRaises(RuntimeError):
+            update(1, "removable=0,path=" + img)
+        s = self.session(target)
+        s.command(tur(), lun=1)
+        self.assertCheck(s.command(tur(), lun=1), NOT_READY,
+                         ASC_MEDIUM_NOT_PRESENT)
+        self.assertTrue(s.command(inquiry(96), lun=1,
+                                  read_len=96).data[1] & 0x80)
+        # With a medium, the LU can be made non-removable.
+        update(1, "path=" + img + ",removable=0,online=1")
+        self.assertGood(s.command(tur(), lun=1))
+        self.assertFalse(s.command(inquiry(96), lun=1,
+                                   read_len=96).data[1] & 0x80)
+        # LUN 0 has no medium and is not removable. removable=0 does
+        # not change it.
+        update(0, "removable=0")
 
     def delete_target(self, tid):
         self.tgtd.tgtadm("--op", "delete", "--mode", "target", "--tid", tid,

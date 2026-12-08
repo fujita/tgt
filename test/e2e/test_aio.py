@@ -24,6 +24,9 @@ class AioTest(TgtTestCase):
         make_image(tgtd.path("b.img"), 1 << 20, lambda n: b"B" * n)
         tgtd.new_target(1, DISK_AIO)
         tgtd.new_lun(1, 1, tgtd.path("a.img"), "--bstype", "aio")
+        # path= changes the medium, so the LU must be removable.
+        tgtd.tgtadm("--op", "update", "--mode", "logicalunit", "--tid", 1,
+                    "--lun", 1, "--params", "removable=1")
 
     def nr_fds(self):
         return len(os.listdir(f"/proc/{self.tgtd.proc.pid}/fd"))

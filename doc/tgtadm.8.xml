@@ -321,6 +321,12 @@ tgtadm --lld iscsi --mode logicalunit --op update \
 	    the removable flag. Disk devices default to non-removable while
 	    DVD and TAPE devices default to removable.
           </para>
+          <para>
+	    Only a removable device can change its backing store with
+	    path=. removable=0 fails for a removable device without a
+	    backing store, because a device that is not removable always
+	    has its medium.
+          </para>
         </listitem>
       </varlistentry>
 

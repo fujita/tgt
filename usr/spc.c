@@ -2069,6 +2069,15 @@ tgtadm_err lu_config(struct scsi_lu *lu, char *params, match_fn_t *fn)
 			break;
 		case Opt_removable:
 			match_strncpy(buf, &args[0], sizeof(buf));
+			/*
+			 * The medium of a non-removable LU cannot be taken
+			 * out, so it must have one.
+			 */
+			if (!atoi(buf) && attrs->removable && !lu->path) {
+				eprintf("the LU has no medium\n");
+				adm_err = TGTADM_INVALID_REQUEST;
+				break;
+			}
 			attrs->removable = atoi(buf);
 			break;
 		case Opt_readonly:
@@ -2122,6 +2131,15 @@ tgtadm_err lu_config(struct scsi_lu *lu, char *params, match_fn_t *fn)
 			break;
 		case Opt_path:
 			match_strncpy(buf, &args[0], sizeof(buf));
+			/*
+			 * An initiator does not expect the medium of a
+			 * non-removable LU to change.
+			 */
+			if (!attrs->removable) {
+				eprintf("the medium of the LU is not removable\n");
+				adm_err = TGTADM_INVALID_REQUEST;
+				break;
+			}
 			adm_err = tgt_device_path_update(lu->tgt, lu, buf);
 			break;
 		default:

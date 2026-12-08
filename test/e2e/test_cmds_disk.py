@@ -87,144 +87,136 @@ NM = cmdtable.NO_MEDIUM
 # BUG: "offline": TEST UNIT READY and FORMAT UNIT report NOT READY, but
 # the other commands that access the medium work. tgtadm.8 says that an
 # offline device that is not MMC fails all I/O with NOT READY.
-#
-# BUG: "no medium, removable=0": the disk becomes ready without a
-# medium. SPC-4 6.6.2: "A removable medium (RMB) bit set to zero
-# indicates that the medium is not removable." SYNCHRONIZE CACHE goes to
-# the backing store, which has no file open, and fails with MEDIUM
-# ERROR.
 EXPECTED = {
-    # BUG: "no medium, removable=0"
     "TEST UNIT READY":
-        (GOOD, "2/04/01", GOOD, NM, NM, GOOD),
+        (GOOD, "2/04/01", GOOD, NM, NM),
     "REQUEST SENSE":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
-    # BUG: "no medium, removable=0"
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "FORMAT UNIT":
-        (GOOD, NM, GOOD, NM, NM, GOOD),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, NM, GOOD, NM, NM),
+    # BUG: "offline"
     "READ(6)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "WRITE(6)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
+        (GOOD, GOOD, GOOD, NM, NM),
     "INQUIRY":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "MODE SELECT(6)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "RESERVE(6)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "RELEASE(6)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "MODE SENSE(6)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "START STOP UNIT start":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "START STOP UNIT eject":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "START STOP UNIT load":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "SEND DIAGNOSTIC":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "PREVENT ALLOW MEDIUM REMOVAL":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
+    # BUG: "offline"
     "READ CAPACITY(10)":
-        (GOOD, GOOD, GOOD, NM, NM, GOOD),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "READ(10)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "WRITE(10)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "WRITE AND VERIFY(10)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "VERIFY(10)":
-        (GOOD, GOOD, GOOD, NM, NM, GOOD),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "PRE-FETCH(10)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "SYNCHRONIZE CACHE(10)":
-        (GOOD, GOOD, GOOD, NM, NM, "3/11/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "WRITE SAME(10)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "UNMAP":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
+        (GOOD, GOOD, GOOD, NM, NM),
     "MODE SELECT(10)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "MODE SENSE(10)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "PERSISTENT RESERVE IN READ KEYS":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "PERSISTENT RESERVE IN READ RESERVATION":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "PERSISTENT RESERVE IN REPORT CAPABILITIES":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "PERSISTENT RESERVE OUT REGISTER":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "PERSISTENT RESERVE OUT RESERVE":
-        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
+        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
     "PERSISTENT RESERVE OUT RELEASE":
-        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
+        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
     "PERSISTENT RESERVE OUT CLEAR":
-        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
+        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
     "PERSISTENT RESERVE OUT PREEMPT":
-        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
+        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
     "PERSISTENT RESERVE OUT REGISTER AND IGNORE":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "PERSISTENT RESERVE OUT REGISTER AND MOVE":
-        ("5/24/00", "5/24/00", "5/24/00", "5/24/00", "5/24/00", "5/24/00"),
-    # BUG: "offline", "no medium, removable=0"
+        ("5/24/00", "5/24/00", "5/24/00", "5/24/00", "5/24/00"),
+    # BUG: "offline"
     "READ(16)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "WRITE(16)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "ORWRITE(16)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "WRITE AND VERIFY(16)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "VERIFY(16)":
-        (GOOD, GOOD, GOOD, NM, NM, GOOD),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "PRE-FETCH(16)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "SYNCHRONIZE CACHE(16)":
-        (GOOD, GOOD, GOOD, NM, NM, "3/11/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "WRITE SAME(16)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "READ CAPACITY(16)":
-        (GOOD, GOOD, GOOD, NM, NM, GOOD),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "GET LBA STATUS":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
+        (GOOD, GOOD, GOOD, NM, NM),
     "REPORT LUNS":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "REPORT SUPPORTED OPERATION CODES":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
+    # BUG: "offline"
     "READ(12)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "WRITE(12)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "WRITE AND VERIFY(12)":
-        (GOOD, GOOD, GOOD, NM, NM, "5/21/00"),
-    # BUG: "offline", "no medium, removable=0"
+        (GOOD, GOOD, GOOD, NM, NM),
+    # BUG: "offline"
     "VERIFY(12)":
-        (GOOD, GOOD, GOOD, NM, NM, GOOD),
+        (GOOD, GOOD, GOOD, NM, NM),
 }
 
 
@@ -242,8 +234,6 @@ class DiskCommandsTest(cmdtable.CommandTableTest):
         "ejected",
         # A disk created without a backing store: no medium.
         "no medium",
-        # The disk without a medium after removable=0 and online=1.
-        "no medium, removable=0",
     )
     COMMANDS = COMMANDS
     EXPECTED = EXPECTED
@@ -251,7 +241,7 @@ class DiskCommandsTest(cmdtable.CommandTableTest):
     def create_lu(self, state):
         lu = ("--op", "new", "--mode", "logicalunit", "--tid", self.TID,
               "--lun", self.LUN, "--device-type", "disk")
-        if state.startswith("no medium"):
+        if state == "no medium":
             self.tgtd.tgtadm(*lu)
         else:
             self.tgtd.tgtadm(*lu, "-b", self.new_image())
@@ -261,9 +251,6 @@ class DiskCommandsTest(cmdtable.CommandTableTest):
             self.update("online=0")
         elif state in ("removable", "ejected"):
             self.update("removable=1")
-        elif state == "no medium, removable=0":
-            self.update("removable=0")
-            self.update("online=1")
 
     def prepare(self, s, state):
         if state == "ejected":

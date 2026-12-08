@@ -34,6 +34,8 @@ class ReadonlyTest(TgtTestCase):
         self.tgtd.new_target(tid, IQN + str(tid))
         self.tgtd.new_lun(tid, 1, self.tgtd.path(img),
                           "--bstype", self.BSTYPE, *extra)
+        # path= changes the medium, so the LU must be removable.
+        self.update(tid, "removable=1")
         return tid
 
     def update(self, tid, params):
