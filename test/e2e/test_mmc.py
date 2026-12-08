@@ -17,6 +17,8 @@ CD_BLANK = "iqn.2026-12.org.tgt.test:cd-blank"
 CD_NO_DISC = "iqn.2026-12.org.tgt.test:cd-no-disc"
 # A CD whose disc the tests take out and put back.
 CD_CHANGE = "iqn.2026-12.org.tgt.test:cd-change"
+# A blank CD whose profile a test changes.
+CD_CLOSE = "iqn.2026-12.org.tgt.test:cd-close"
 
 PROFILE_NONE = 0x0000
 PROFILE_DVD_ROM = 0x0010
@@ -50,6 +52,10 @@ class MmcTest(TgtTestCase):
         make_image(change, BLOCKS * BLOCK, lambda n: lba_pattern(n, BLOCK))
         tgtd.new_target(5, CD_CHANGE)
         tgtd.new_lun(5, 1, change, "--device-type", "cd")
+        close = tgtd.path("close.iso")
+        make_image(close, 0)
+        tgtd.new_target(6, CD_CLOSE)
+        tgtd.new_lun(6, 1, close, "--device-type", "cd")
 
     def cd(self, target=CD):
         s = self.session(target)
@@ -181,6 +187,27 @@ class MmcTest(TgtTestCase):
         self.assertNoDisc(s)
         self.assertEqual(self.profile(s), PROFILE_NONE)
         self.assertEqual(self.shown_online(4), "No")
+
+    def test_load_without_disc(self):
+        # MMC-5 6.39: loading is "not an error If no media is present",
+        # but the drive does not become ready.
+        s = self.cd(CD_NO_DISC)
+        self.assertGood(s.command(start_stop_unit(loej=True, start=True)))
+        self.assertNoDisc(s)
+        self.assertEqual(self.profile(s), PROFILE_NONE)
+        self.assertEqual(self.shown_online(4), "No")
+
+    def test_online_keeps_profile(self):
+        # online=0 and online=1 open and close the tray. The same disc
+        # comes back, so its state does not change.
+        s = self.cd(CD_CLOSE)
+        self.assertEqual(self.profile(s), PROFILE_DVD_PLUS_R)
+        self.assertGood(s.command(close_track()))
+        self.assertEqual(self.profile(s), PROFILE_DVD_ROM)
+        self.update(6, "online=0")
+        self.update(6, "online=1")
+        self.assertGood(s.command(tur()))
+        self.assertEqual(self.profile(s), PROFILE_DVD_ROM)
 
     def test_offline_and_online(self):
         s = self.cd(CD_CHANGE)

@@ -234,6 +234,11 @@ def get_configuration(alloc, rt=0, start=0):
     return struct.pack(">BBHBBBHB", 0x46, rt, start, 0, 0, 0, alloc, 0)
 
 
+def close_track(function=1, number=1):
+    return struct.pack(">BBBBHBBBB", 0x5b, 0, function & 0x07, 0, number,
+                       0, 0, 0, 0)
+
+
 def mode_block_descriptor(block_length, density=0, blocks=0):
     return struct.pack(">BBHBBH", density, (blocks >> 16) & 0xff,
                        blocks & 0xffff, 0, (block_length >> 16) & 0xff,

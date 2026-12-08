@@ -346,6 +346,13 @@ tgtadm --lld iscsi --mode logicalunit --op update \
 	    be communicated with. All other device types will fail all I/O
 	    with a sense code of Not Ready.
           </para>
+          <para>
+	    A removable device without a backing store (no disk or tape in
+	    the unit) stays offline with online=1. For an MMC/DVD device,
+	    online=0 and online=1 open and close the tray. The disk in the
+	    tray does not change, so a disk that was finalized with CLOSE
+	    TRACK stays a DVD-ROM.
+          </para>
         </listitem>
       </varlistentry>
 

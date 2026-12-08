@@ -412,6 +412,19 @@ sense:
 	return SAM_STAT_CHECK_CONDITION;
 }
 
+/*
+ * Close the tray of a removable LU. The LU becomes ready only when a
+ * medium is in it. MMC-5 6.39 says about loading: "It is not an error
+ * If no media is present."
+ */
+static tgtadm_err spc_lu_load(struct scsi_lu *lu)
+{
+	if (lu->attrs.removable && !lu->path)
+		return TGTADM_SUCCESS;
+
+	return spc_lu_online(lu);
+}
+
 int spc_start_stop(int host_no, struct scsi_cmd *cmd)
 {
 	uint8_t *scb = cmd->scb;
@@ -445,7 +458,7 @@ int spc_start_stop(int host_no, struct scsi_cmd *cmd)
 		spc_lu_offline(cmd->dev);
 	}
 	if (loej && start && cmd->dev->attrs.removable)
-		spc_lu_online(cmd->dev);
+		spc_lu_load(cmd->dev);
 
 	return SAM_STAT_GOOD;
 }
@@ -2093,10 +2106,15 @@ tgtadm_err lu_config(struct scsi_lu *lu, char *params, match_fn_t *fn)
 			break;
 		case Opt_online:
 			match_strncpy(buf, &args[0], sizeof(buf));
+			/*
+			 * Open or close the tray. The disc stays the same,
+			 * so do not call the device type operations, which
+			 * set up a new disc.
+			 */
 			if (atoi(buf))
-				adm_err = lu->dev_type_template.lu_online(lu);
+				adm_err = spc_lu_load(lu);
 			else
-				adm_err = lu->dev_type_template.lu_offline(lu);
+				adm_err = spc_lu_offline(lu);
 			break;
 		case Opt_mode_page:
 			match_strncpy(buf, &args[0], sizeof(buf));
