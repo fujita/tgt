@@ -241,10 +241,7 @@ static int smc_initialize_element_status_range(int host_no, struct scsi_cmd *cmd
 {
 	scsi_set_in_resid_by_actual(cmd, 0);
 
-	if (device_reserved(cmd))
-		return SAM_STAT_RESERVATION_CONFLICT;
-	else
-		return SAM_STAT_GOOD;
+	return SAM_STAT_GOOD;
 }
 
 /**
@@ -259,10 +256,7 @@ static int smc_initialize_element_status(int host_no, struct scsi_cmd *cmd)
 {
 	scsi_set_in_resid_by_actual(cmd, 0);
 
-	if (device_reserved(cmd))
-		return SAM_STAT_RESERVATION_CONFLICT;
-	else
-		return SAM_STAT_GOOD;
+	return SAM_STAT_GOOD;
 }
 
 static int nr_slots(struct smc_info *smc)
@@ -296,7 +290,6 @@ static int smc_read_element_status(int host_no, struct scsi_cmd *cmd)
 	int first = 0;		/* First valid slot location */
 	int len = 8;
 	int elementSize;
-	int ret;
 	int i, n;
 	static const uint8_t types[] = {
 		ELEMENT_MEDIUM_TRANSPORT, ELEMENT_STORAGE,
@@ -318,13 +311,6 @@ static int smc_read_element_status(int host_no, struct scsi_cmd *cmd)
 	elementSize = determine_element_sz(dvcid, voltag);
 
 	scsi_set_in_resid_by_actual(cmd, 0);
-	if (cmd->dev) {
-		ret = device_reserved(cmd);
-		if (ret) {
-			dprintf("Reservation Conflict\n");
-			return SAM_STAT_RESERVATION_CONFLICT;
-		}
-	}
 
 	/*
 	 * The data header, one page header for each element type, and a

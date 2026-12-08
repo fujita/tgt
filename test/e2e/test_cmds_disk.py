@@ -29,6 +29,8 @@ COMMANDS = (
     ("START STOP UNIT load", start_stop_unit(loej=True, start=True), 0,
      b""),
     ("SEND DIAGNOSTIC", bytes([0x1d, 0x04, 0, 0, 0, 0]), 0, b""),
+    ("PREVENT ALLOW MEDIUM REMOVAL allow",
+     prevent_allow_medium_removal(False), 0, b""),
     ("PREVENT ALLOW MEDIUM REMOVAL", prevent_allow_medium_removal(True), 0,
      b""),
     ("READ CAPACITY(10)", read_capacity10(), 8, b""),
@@ -89,134 +91,136 @@ NM = cmdtable.NO_MEDIUM
 # offline device that is not MMC fails all I/O with NOT READY.
 EXPECTED = {
     "TEST UNIT READY":
-        (GOOD, "2/04/01", GOOD, NM, NM),
+        (GOOD, "2/04/01", GOOD, NM, NM, CONFLICT),
     "REQUEST SENSE":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
     "FORMAT UNIT":
-        (GOOD, NM, GOOD, NM, NM),
+        (GOOD, NM, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "READ(6)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "WRITE(6)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     "INQUIRY":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
     "MODE SELECT(6)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "RESERVE(6)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "RELEASE(6)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
     "MODE SENSE(6)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "START STOP UNIT start":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
     "START STOP UNIT eject":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "START STOP UNIT load":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
     "SEND DIAGNOSTIC":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
+    "PREVENT ALLOW MEDIUM REMOVAL allow":
+        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
     "PREVENT ALLOW MEDIUM REMOVAL":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     # BUG: "offline"
     "READ CAPACITY(10)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, GOOD),
     # BUG: "offline"
     "READ(10)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "WRITE(10)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "WRITE AND VERIFY(10)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "VERIFY(10)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "PRE-FETCH(10)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "SYNCHRONIZE CACHE(10)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "WRITE SAME(10)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "UNMAP":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     "MODE SELECT(10)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "MODE SENSE(10)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "PERSISTENT RESERVE IN READ KEYS":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "PERSISTENT RESERVE IN READ RESERVATION":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "PERSISTENT RESERVE IN REPORT CAPABILITIES":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "PERSISTENT RESERVE OUT REGISTER":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "PERSISTENT RESERVE OUT RESERVE":
-        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
+        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
     "PERSISTENT RESERVE OUT RELEASE":
-        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
+        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
     "PERSISTENT RESERVE OUT CLEAR":
-        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
+        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
     "PERSISTENT RESERVE OUT PREEMPT":
-        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
+        (CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT, CONFLICT),
     "PERSISTENT RESERVE OUT REGISTER AND IGNORE":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     "PERSISTENT RESERVE OUT REGISTER AND MOVE":
-        ("5/24/00", "5/24/00", "5/24/00", "5/24/00", "5/24/00"),
+        ("5/24/00", "5/24/00", "5/24/00", "5/24/00", "5/24/00", CONFLICT),
     # BUG: "offline"
     "READ(16)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "WRITE(16)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "ORWRITE(16)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "WRITE AND VERIFY(16)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "VERIFY(16)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "PRE-FETCH(16)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "SYNCHRONIZE CACHE(16)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "WRITE SAME(16)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "READ CAPACITY(16)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, GOOD),
     # BUG: "offline"
     "GET LBA STATUS":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     "REPORT LUNS":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
     "REPORT SUPPORTED OPERATION CODES":
-        (GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD, CONFLICT),
     # BUG: "offline"
     "READ(12)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "WRITE(12)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "WRITE AND VERIFY(12)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
     # BUG: "offline"
     "VERIFY(12)":
-        (GOOD, GOOD, GOOD, NM, NM),
+        (GOOD, GOOD, GOOD, NM, NM, CONFLICT),
 }
 
 
@@ -234,6 +238,8 @@ class DiskCommandsTest(cmdtable.CommandTableTest):
         "ejected",
         # A disk created without a backing store: no medium.
         "no medium",
+        # A disk that another I_T nexus reserved with RESERVE(6).
+        "reserved",
     )
     COMMANDS = COMMANDS
     EXPECTED = EXPECTED
@@ -253,6 +259,8 @@ class DiskCommandsTest(cmdtable.CommandTableTest):
             self.update("removable=1")
 
     def prepare(self, s, state):
+        if state == "reserved":
+            self.reserve_from_other_nexus()
         if state == "ejected":
             res = s.command(start_stop_unit(loej=True, start=False),
                             lun=self.LUN)

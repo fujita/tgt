@@ -432,9 +432,6 @@ int spc_start_stop(int host_no, struct scsi_cmd *cmd)
 
 	scsi_set_in_resid_by_actual(cmd, 0);
 
-	if (device_reserved(cmd))
-		return SAM_STAT_RESERVATION_CONFLICT;
-
 	pwrcnd = scb[4] & 0xf0;
 	if (pwrcnd)
 		return SAM_STAT_GOOD;
@@ -467,8 +464,6 @@ int spc_test_unit(int host_no, struct scsi_cmd *cmd)
 {
 	/* how should we test a backing-storage file? */
 
-	if (device_reserved(cmd))
-		return SAM_STAT_RESERVATION_CONFLICT;
 	if (cmd->dev->attrs.online)
 		return SAM_STAT_GOOD;
 	if (cmd->dev->attrs.removable)
@@ -483,9 +478,6 @@ int spc_prevent_allow_media_removal(int host_no, struct scsi_cmd *cmd)
 {
 	uint8_t *scb = cmd->scb;
 	struct it_nexus_lu_info *itn_lu_info = cmd->itn_lu_info;
-
-	if (device_reserved(cmd))
-		return SAM_STAT_RESERVATION_CONFLICT;
 
 	itn_lu_info->prevent = scb[4] & PREVENT_MASK;
 
@@ -505,9 +497,6 @@ int spc_mode_select(int host_no, struct scsi_cmd *cmd,
 	uint8_t parameter_header_len;
 	uint16_t block_descriptor_len;
 	int add_ua = 0;
-
-	if (device_reserved(cmd))
-		return SAM_STAT_RESERVATION_CONFLICT;
 
 	pf = scb[1] & 0x10;
 	sp = scb[1] & 0x01;

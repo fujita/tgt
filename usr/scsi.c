@@ -500,6 +500,35 @@ uint32_t scsi_rw_count(uint8_t *scb)
 	return cnt;
 }
 
+/*
+ * Whether a reservation that another I_T nexus made with RESERVE(6) or
+ * RESERVE(10) allows the command. SPC-4 leaves these reservations to
+ * SPC-2. SPC-2 table 10 column [A] lists the SPC commands, and the
+ * command sets list their own commands (see SPC-2 annex B). A command
+ * that no list allows conflicts.
+ */
+static bool spc2_reservation_allows(struct scsi_cmd *cmd)
+{
+	struct scsi_lu *lu = cmd->dev;
+
+	switch (cmd->scb[0]) {
+	case INQUIRY:
+	case LOG_SENSE:
+	case REPORT_LUNS:
+	case REQUEST_SENSE:
+	/* The reservation is not released (SPC-2 7.16 and 7.17). */
+	case RELEASE:
+	case RELEASE_10:
+		return true;
+	case ALLOW_MEDIUM_REMOVAL:
+		/* "PREVENT/ALLOW (Prevent=0)" is allowed. */
+		return !(cmd->scb[4] & PREVENT_MASK);
+	default:
+		return lu->dev_type_template.reservation_allows &&
+			lu->dev_type_template.reservation_allows(cmd);
+	}
+}
+
 int scsi_cmd_perform(int host_no, struct scsi_cmd *cmd)
 {
 	int ret;
@@ -566,6 +595,16 @@ int scsi_cmd_perform(int host_no, struct scsi_cmd *cmd)
 		if (!ret)
 			return SAM_STAT_CHECK_CONDITION;
 	}
+
+	/*
+	 * SPC-2 5.5.1: "A command that does not explicitly write the
+	 * medium shall be checked for reservation conflicts before the
+	 * command enters the current task state for the first time."
+	 * A command that writes the medium must be checked before it
+	 * modifies the medium, which a check here also does.
+	 */
+	if (device_reserved(cmd) && !spc2_reservation_allows(cmd))
+		return SAM_STAT_RESERVATION_CONFLICT;
 
 	if (spc_access_check(cmd))
 		return SAM_STAT_RESERVATION_CONFLICT;

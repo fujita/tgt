@@ -132,11 +132,6 @@ static int sbc_format_unit(int host_no, struct scsi_cmd *cmd)
 {
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_INVALID_FIELD_IN_CDB;
-	int ret;
-
-	ret = device_reserved(cmd);
-	if (ret)
-		return SAM_STAT_RESERVATION_CONFLICT;
 
 	if (!cmd->dev->attrs.online) {
 		key = NOT_READY;
@@ -207,10 +202,6 @@ static int sbc_unmap(int host_no, struct scsi_cmd *cmd)
 	struct scsi_lu *lu = cmd->dev;
 	int anchor;
 
-	ret = device_reserved(cmd);
-	if (ret)
-		return SAM_STAT_RESERVATION_CONFLICT;
-
 	/* We dont support anchored blocks */
 	anchor = cmd->scb[1] & 0x01;
 	if (anchor) {
@@ -274,10 +265,6 @@ static int sbc_rw(int host_no, struct scsi_cmd *cmd)
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_LUN_NOT_SUPPORTED;
 	struct scsi_lu *lu = cmd->dev;
-
-	ret = device_reserved(cmd);
-	if (ret)
-		return SAM_STAT_RESERVATION_CONFLICT;
 
 	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
 		key = NOT_READY;
@@ -672,9 +659,6 @@ static int sbc_sync_cache(int host_no, struct scsi_cmd *cmd)
 	uint8_t key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_LUN_NOT_SUPPORTED;
 
-	if (device_reserved(cmd))
-		return SAM_STAT_RESERVATION_CONFLICT;
-
 	scsi_set_in_resid_by_actual(cmd, 0);
 
 	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
@@ -750,6 +734,29 @@ static void sbc_lu_init(struct scsi_lu *lu)
 	add_mode_page(lu, "0x1c:0:10:8:0:0:0:0:0:0:0:0:0");
 }
 
+/*
+ * The SBC commands that a reservation made with RESERVE(6) or
+ * RESERVE(10) by another I_T nexus allows: SPC-2 table B.1 column [A].
+ * The table lists READ CAPACITY, which SBC-2 extended with READ
+ * CAPACITY(16).
+ */
+static bool sbc_reservation_allows(struct scsi_cmd *cmd)
+{
+	uint8_t *scb = cmd->scb;
+
+	switch (scb[0]) {
+	case READ_CAPACITY:
+		return true;
+	case SERVICE_ACTION_IN:
+		return (scb[1] & 0x1f) == SAI_READ_CAPACITY_16;
+	case START_STOP:
+		/* "START=1 and POWER CONDITION=0" */
+		return (scb[4] & 0x01) && !(scb[4] & 0xf0);
+	default:
+		return false;
+	}
+}
+
 static struct device_type_template sbc_template = {
 	.type		= TYPE_DISK,
 	.lu_init	= sbc_lu_init,
@@ -757,6 +764,7 @@ static struct device_type_template sbc_template = {
 	.lu_online	= spc_lu_online,
 	.lu_offline	= spc_lu_offline,
 	.lu_exit	= spc_lu_exit,
+	.reservation_allows = sbc_reservation_allows,
 	.ops		= {
 		{spc_test_unit,},
 		{spc_illegal_op,},

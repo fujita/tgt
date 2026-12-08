@@ -972,10 +972,9 @@ int device_release(int tid, uint64_t itn_id, uint64_t lun, int force)
 
 int device_reserved(struct scsi_cmd *cmd)
 {
-	struct scsi_lu *lu;
+	struct scsi_lu *lu = cmd->dev;
 
-	lu = device_lookup(cmd->c_target, cmd->dev->lun);
-	if (!lu || !lu->reserve_id || lu->reserve_id == cmd->cmd_itn_id)
+	if (!lu->reserve_id || lu->reserve_id == cmd->cmd_itn_id)
 		return 0;
 	return -EBUSY;
 }

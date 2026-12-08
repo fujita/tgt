@@ -12,7 +12,7 @@
 import struct
 
 from harness import TgtTestCase, make_image
-from scsi import UNIT_ATTENTION, tur
+from scsi import UNIT_ATTENTION, reserve6, tur
 
 GOOD = "GOOD"
 CONFLICT = "RESERVATION CONFLICT"
@@ -81,6 +81,22 @@ class CommandTableTest(TgtTestCase):
                          "--tid", self.TID, "--lun", self.LUN,
                          "--params", params)
 
+    def clear_unit_attentions(self, s):
+        """Clear the Unit Attentions of a new I_T nexus."""
+        for _ in range(4):
+            res = s.command(tur(), lun=self.LUN)
+            if res.status != 2 or res.sense.key != UNIT_ATTENTION:
+                break
+
+    def reserve_from_other_nexus(self):
+        """Reserve the logical unit with RESERVE(6) from another I_T
+        nexus. The session stays open until the case ends."""
+        other = self.session(self.TARGET)
+        self.others.append(other)
+        self.clear_unit_attentions(other)
+        res = other.command(reserve6(), lun=self.LUN)
+        self.assertEqual(result_code(res), GOOD)
+
     def new_image(self, size=BLOCKS * BLOCK):
         path = self.tgtd.path("image")
         make_image(path, size)
@@ -89,18 +105,17 @@ class CommandTableTest(TgtTestCase):
     def run_case(self, state, cdb, read_len, data):
         """Run one command on a new logical unit; return its result."""
         self.create_lu(state)
+        self.others = []
         try:
             s = self.session(self.TARGET)
-            # Clear the Unit Attentions of the new I_T nexus.
-            for _ in range(4):
-                res = s.command(tur(), lun=self.LUN)
-                if res.status != 2 or res.sense.key != UNIT_ATTENTION:
-                    break
+            self.clear_unit_attentions(s)
             self.prepare(s, state)
             res = s.command(cdb, lun=self.LUN, read_len=read_len,
                             data=data)
             s.close()
         finally:
+            for other in self.others:
+                other.close()
             self.delete_lu(state)
         return result_code(res)
 

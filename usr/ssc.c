@@ -75,10 +75,6 @@ static int ssc_rw(int host_no, struct scsi_cmd *cmd)
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_LUN_NOT_SUPPORTED;
 
-	ret = device_reserved(cmd);
-	if (ret)
-		return SAM_STAT_RESERVATION_CONFLICT;
-
 	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
 		key = NOT_READY;
 		asc = ASC_MEDIUM_NOT_PRESENT;

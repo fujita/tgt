@@ -193,6 +193,13 @@ struct device_type_template {
 	tgtadm_err (*lu_config)(struct scsi_lu *lu, char *args);
 	tgtadm_err (*lu_online)(struct scsi_lu *lu);
 	tgtadm_err (*lu_offline)(struct scsi_lu *lu);
+	/*
+	 * Whether the command set allows the command when another I_T
+	 * nexus reserved the logical unit with RESERVE(6) or RESERVE(10).
+	 * scsi_cmd_perform() calls it only for a command that SPC-2
+	 * itself does not allow. NULL allows none.
+	 */
+	bool (*reservation_allows)(struct scsi_cmd *cmd);
 
 	struct device_type_operations ops[NR_SCSI_OPCODES];
 
