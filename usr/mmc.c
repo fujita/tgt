@@ -34,7 +34,6 @@
 #include <stdint.h>
 #include <unistd.h>
 #include <linux/fs.h>
-#include <sys/stat.h>
 
 #include "list.h"
 #include "util.h"
@@ -2252,30 +2251,21 @@ static void mmc_lu_init(struct scsi_lu *lu)
 			  "0:0");
 }
 
+/*
+ * Called when a new disc is put in, after the backing store opened it.
+ * An empty disc is a blank DVD+R.
+ */
 static tgtadm_err mmc_lu_online(struct scsi_lu *lu)
 {
 	struct mmc_info *mmc = dtype_priv(lu);
-	struct stat st;
 
-	mmc->current_profile = PROFILE_NO_PROFILE;
 	mmc->reserve_track_len = 0;
+	if (lu->size)
+		mmc->current_profile = PROFILE_DVD_ROM;
+	else
+		mmc->current_profile = PROFILE_DVD_PLUS_R;
 
-	if (lu->fd == -1)
-		return TGTADM_INVALID_REQUEST;
-
-	lu->attrs.online = 1;
-
-	if (stat(lu->path, &st)) {
-		mmc->current_profile = PROFILE_NO_PROFILE;
-		lu->attrs.online = 0;
-	} else {
-		if (!st.st_size)
-			mmc->current_profile = PROFILE_DVD_PLUS_R;
-		else
-			mmc->current_profile = PROFILE_DVD_ROM;
-	}
-
-	return TGTADM_SUCCESS;
+	return spc_lu_online(lu);
 }
 
 static struct device_type_template mmc_template = {
