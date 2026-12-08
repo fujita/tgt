@@ -71,6 +71,11 @@ class CommandTableTest(TgtTestCase):
     def prepare(self, s, state):
         """Commands that the state needs after the login."""
 
+    def delete_lu(self, state):
+        """Delete the logical unit that create_lu() made."""
+        self.tgtd.tgtadm("--op", "delete", "--mode", "logicalunit",
+                         "--tid", self.TID, "--lun", self.LUN)
+
     def update(self, params):
         self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
                          "--tid", self.TID, "--lun", self.LUN,
@@ -96,8 +101,7 @@ class CommandTableTest(TgtTestCase):
                             data=data)
             s.close()
         finally:
-            self.tgtd.tgtadm("--op", "delete", "--mode", "logicalunit",
-                             "--tid", self.TID, "--lun", self.LUN)
+            self.delete_lu(state)
         return result_code(res)
 
     def test_commands(self):
