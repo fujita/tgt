@@ -737,14 +737,14 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	if (backing && path) {
 		adm_err = tgt_device_path_update(target, lu, path);
 		if (adm_err)
-			goto fail;
+			goto fail_lu_init;
 	}
 
 	/* LUN 0 is not removable, so it has a medium without a path. */
 	if (!backing) {
 		adm_err = lu_medium_load(lu, NULL);
 		if (adm_err)
-			goto fail;
+			goto fail_lu_init;
 	}
 
 	if (tgt_drivers[target->lid]->lu_create)
@@ -794,6 +794,10 @@ out:
 		free(bsopts);
 	return adm_err;
 
+fail_lu_init:
+	lu_medium_unload(lu);
+	if (lu->dev_type_template.lu_exit)
+		lu->dev_type_template.lu_exit(lu);
 fail:
 	free(lu->bsopts);
 	free(lu);
