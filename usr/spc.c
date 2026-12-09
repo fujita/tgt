@@ -2067,6 +2067,11 @@ tgtadm_err lu_config(struct scsi_lu *lu, char *params, match_fn_t *fn)
 				adm_err = TGTADM_INVALID_REQUEST;
 				break;
 			}
+			if (atoi(buf) && lu->dev_type_template.not_removable) {
+				eprintf("the LU cannot be removable\n");
+				adm_err = TGTADM_INVALID_REQUEST;
+				break;
+			}
 			attrs->removable = atoi(buf);
 			break;
 		case Opt_readonly:

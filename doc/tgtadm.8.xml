@@ -329,7 +329,9 @@ tgtadm --lld iscsi --mode logicalunit --op update \
           </para>
           <para>
 	    A passthrough (pt) device cannot be removable. It sends every
-	    command to its device, so tgtd cannot change its medium.
+	    command to its device, so tgtd cannot change its medium. The
+	    controller device that tgtd makes as LUN 0 of each target
+	    cannot be removable either, because it has no medium.
           </para>
         </listitem>
       </varlistentry>

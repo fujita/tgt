@@ -881,6 +881,36 @@ class DiskTest(TgtTestCase):
         # not change it.
         update(0, "removable=0")
 
+    def test_controller_is_not_removable(self):
+        """LUN 0 is a controller, which has no medium, so it cannot be
+        removable, and path= cannot give it one."""
+        tid = 14
+        target = "iqn.2026-12.org.tgt.test:disk-controller"
+        self.tgtd.new_target(tid, target)
+        self.addCleanup(self.delete_target, tid)
+        img = self.tgtd.path("disk14-1.img")
+        make_image(img, BLOCKS * BLOCK)
+
+        def update(params):
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", tid, "--lun", 0, "--params", params)
+
+        with self.assertRaises(RuntimeError):
+            update("removable=1")
+        with self.assertRaises(RuntimeError):
+            update("removable=1,online=0,path=" + img)
+        update("removable=0")
+        out = self.tgtd.tgtadm("--op", "show", "--mode", "target")
+        lun0 = out.split(f"Target {tid}: ", 1)[1].split("LUN: 0\n", 1)[1] \
+            .split("LUN: ", 1)[0]
+        self.assertIn("Removable media: No\n", lun0)
+        self.assertIn("Online: Yes\n", lun0)
+        self.assertIn("Backing store path: None\n", lun0)
+        s = self.session(target)
+        s.command(tur(), lun=0)
+        self.assertFalse(s.command(inquiry(96), lun=0,
+                                   read_len=96).data[1] & 0x80)
+
     def delete_target(self, tid):
         self.tgtd.tgtadm("--op", "delete", "--mode", "target", "--tid", tid,
                          "--force")

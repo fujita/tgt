@@ -207,6 +207,12 @@ struct device_type_template {
 	 */
 	const uint8_t *no_medium_ops;
 	int nr_no_medium_ops;
+	/*
+	 * A logical unit of this type cannot be removable, so lu_config()
+	 * refuses removable=1. path= works only for a removable logical
+	 * unit, so it cannot change the backing store either.
+	 */
+	bool not_removable;
 
 	struct device_type_operations ops[NR_SCSI_OPCODES];
 

@@ -62,6 +62,8 @@ static struct device_type_template scc_template = {
 	.lu_exit	= spc_lu_exit,
 	.no_medium_ops	= scc_no_medium_ops,
 	.nr_no_medium_ops = ARRAY_SIZE(scc_no_medium_ops),
+	/* A controller has no medium. */
+	.not_removable	= true,
 	.ops		= {
 		{spc_test_unit,},
 		{spc_illegal_op,},
