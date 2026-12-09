@@ -433,7 +433,7 @@ static void lu_medium_unload(struct scsi_lu *lu)
 	lu->bs_data = NULL;
 	lu->size = 0;
 	if (lu->bst->bs_destroy)
-		lu->bst->bs_destroy(lu, bsd->priv);
+		lu->bst->bs_destroy(lu, bsd);
 	free(bsd->path);
 	free(bsd);
 }
@@ -469,8 +469,7 @@ static tgtadm_err lu_medium_load(struct scsi_lu *lu, char *path)
 	}
 
 	if (lu->bst->bs_create) {
-		adm_err = lu->bst->bs_create(lu, bsd->priv, path, lu->bsopts,
-					     &oinfo);
+		adm_err = lu->bst->bs_create(lu, bsd, lu->bsopts, &oinfo);
 		if (adm_err) {
 			free(bsd->path);
 			free(bsd);

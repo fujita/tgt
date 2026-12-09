@@ -261,35 +261,36 @@ static int init_sg_device(int fd)
 	return 0;
 }
 
-static tgtadm_err bs_sg_create(struct scsi_lu *lu, void *priv, char *path,
-			       char *bsopts, struct bs_open_info *oinfo)
+static tgtadm_err bs_sg_create(struct scsi_lu *lu,
+			       struct bs_data *bsd, char *bsopts,
+			       struct bs_open_info *oinfo)
 {
 	int sg_fd, err;
 
-	if (chk_sg_device(path)) {
-		eprintf("Not recognized %s as an SG device\n", path);
+	if (chk_sg_device(bsd->path)) {
+		eprintf("Not recognized %s as an SG device\n", bsd->path);
 		return TGTADM_INVALID_REQUEST;
 	}
 
-	sg_fd = open(path, O_RDWR);
+	sg_fd = open(bsd->path, O_RDWR);
 	if (sg_fd < 0) {
-		eprintf("Could not open %s, %m\n", path);
+		eprintf("Could not open %s, %m\n", bsd->path);
 		return TGTADM_INVALID_REQUEST;
 	}
 
 	err = init_sg_device(sg_fd);
 	if (err) {
-		eprintf("Failed to initialize sg device %s\n", path);
+		eprintf("Failed to initialize sg device %s\n", bsd->path);
 		goto close_fd;
 	}
 
 	err = tgt_event_add(sg_fd, EPOLLIN, bs_sg_cmd_complete, NULL);
 	if (err) {
-		eprintf("Failed to add sg device event %s\n", path);
+		eprintf("Failed to add sg device event %s\n", bsd->path);
 		goto close_fd;
 	}
 
-	((struct bs_sg_info *)priv)->fd = sg_fd;
+	((struct bs_sg_info *)bsd->priv)->fd = sg_fd;
 	return TGTADM_SUCCESS;
 
 close_fd:
@@ -297,9 +298,9 @@ close_fd:
 	return TGTADM_INVALID_REQUEST;
 }
 
-static void bs_sg_destroy(struct scsi_lu *lu, void *priv)
+static void bs_sg_destroy(struct scsi_lu *lu, struct bs_data *bsd)
 {
-	struct bs_sg_info *info = priv;
+	struct bs_sg_info *info = (struct bs_sg_info *)bsd->priv;
 
 	tgt_event_del(info->fd);
 	close(info->fd);

@@ -66,6 +66,7 @@ struct tgt_cmd_queue {
 };
 
 struct scsi_lu;
+struct bs_data;
 
 struct vpd {
 	uint16_t size;
@@ -234,19 +235,20 @@ struct backingstore_template {
 	int bs_datasize;
 	/*
 	 * bs_create() creates the backing store of one medium: it sets
-	 * up priv and opens path. bs_destroy() closes the medium and
-	 * releases what bs_create() acquired. They are called each time
-	 * the medium changes: when the logical unit is created with a
+	 * up bsd->priv and opens bsd->path. bs_destroy() closes the medium
+	 * and releases what bs_create() acquired. They are called each
+	 * time the medium changes: when the logical unit is created with a
 	 * path, when its path is changed, when media is loaded and
 	 * unloaded, and when the logical unit is deleted. bs_destroy() is
 	 * called only when the logical unit has no command in progress.
 	 *
-	 * priv is the private data of the backing store, bs_datasize
-	 * bytes, filled with zeros before bs_create(). Both functions use
-	 * priv, not bs_priv(lu): bs_create() runs before the new medium
-	 * replaces the old one, and bs_destroy() after it is removed. bsopts is the --bsopts string given
-	 * when the logical unit was created, or NULL. path and bsopts
-	 * belong to the caller; copy them to keep them.
+	 * bsd is the instance for the medium. bsd->path can be NULL.
+	 * bsd->priv has bs_datasize bytes and is filled with zeros before
+	 * bs_create(). Both functions use bsd, not lu->bs_data:
+	 * bs_create() runs before the new medium replaces the old one,
+	 * and bs_destroy() after it is removed. bsopts is the --bsopts
+	 * string given when the logical unit was created, or NULL. It
+	 * belongs to the caller; copy it to keep it.
 	 *
 	 * bs_create() reports what it found out in *oinfo. The caller
 	 * fills *oinfo with defaults (size 0, writable, block size
@@ -260,9 +262,9 @@ struct backingstore_template {
 	 * Both are optional. Without bs_create(), nothing is opened and
 	 * *oinfo keeps the defaults.
 	 */
-	tgtadm_err (*bs_create)(struct scsi_lu *lu, void *priv, char *path,
+	tgtadm_err (*bs_create)(struct scsi_lu *lu, struct bs_data *bsd,
 				char *bsopts, struct bs_open_info *oinfo);
-	void (*bs_destroy)(struct scsi_lu *lu, void *priv);
+	void (*bs_destroy)(struct scsi_lu *lu, struct bs_data *bsd);
 	int (*bs_cmd_submit)(struct scsi_cmd *cmd);
 	int bs_oflags_supported;
 	/* The backing store supports thin provisioning (UNMAP). */

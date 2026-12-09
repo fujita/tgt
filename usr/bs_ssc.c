@@ -697,10 +697,11 @@ static void tape_rdwr_request(struct scsi_cmd *cmd)
 			cmd, cmd->scb[0], ret, length, cmd->offset);
 }
 
-static tgtadm_err bs_ssc_create(struct scsi_lu *lu, void *priv, char *path,
-				char *bsopts, struct bs_open_info *oinfo)
+static tgtadm_err bs_ssc_create(struct scsi_lu *lu,
+				struct bs_data *bsd, char *bsopts,
+				struct bs_open_info *oinfo)
 {
-	struct bs_thread_info *info = priv;
+	struct bs_thread_info *info = (struct bs_thread_info *)bsd->priv;
 	struct ssc_info *ssc;
 	char *cart = NULL;
 	ssize_t rd;
@@ -709,15 +710,15 @@ static tgtadm_err bs_ssc_create(struct scsi_lu *lu, void *priv, char *path,
 	struct blk_header_info *h;
 	tgtadm_err adm_err;
 
-	ssc = &((struct bs_ssc_info *)priv)->ssc;
+	ssc = &((struct bs_ssc_info *)bsd->priv)->ssc;
 
-	ssc_fd = backed_file_open(path, O_RDWR | O_LARGEFILE, &ssc_size,
+	ssc_fd = backed_file_open(bsd->path, O_RDWR | O_LARGEFILE, &ssc_size,
 				  NULL);
 	if (ssc_fd < 0) {
-		eprintf("Could not open %s %m\n", path);
+		eprintf("Could not open %s %m\n", bsd->path);
 		return TGTADM_INVALID_REQUEST;
 	}
-	eprintf("Backing store %s, %d\n", path, ssc_fd);
+	eprintf("Backing store %s, %d\n", bsd->path, ssc_fd);
 
 	if (ssc_size < SSC_BLK_HDR_SIZE + sizeof(struct MAM)) {
 		eprintf("backing file too small - not correct media format\n");
@@ -768,7 +769,7 @@ static tgtadm_err bs_ssc_create(struct scsi_lu *lu, void *priv, char *path,
 		return adm_err;
 	}
 
-	((struct bs_ssc_info *)priv)->fd = ssc_fd;
+	((struct bs_ssc_info *)bsd->priv)->fd = ssc_fd;
 	oinfo->size = ssc_size;
 	return TGTADM_SUCCESS;
 
@@ -777,12 +778,12 @@ close_fd:
 	return TGTADM_INVALID_REQUEST;
 }
 
-static void bs_ssc_destroy(struct scsi_lu *lu, void *priv)
+static void bs_ssc_destroy(struct scsi_lu *lu, struct bs_data *bsd)
 {
-	struct bs_thread_info *info = priv;
+	struct bs_thread_info *info = (struct bs_thread_info *)bsd->priv;
 
 	dprintf("##### Close #####\n");
-	close(((struct bs_ssc_info *)priv)->fd);
+	close(((struct bs_ssc_info *)bsd->priv)->fd);
 	bs_thread_close(info);
 }
 

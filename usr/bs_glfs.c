@@ -487,26 +487,27 @@ static void bs_glfs_exit(struct scsi_lu *lu, void *priv)
 	free(glfs_priv(priv)->logfile);
 }
 
-static tgtadm_err bs_glfs_create(struct scsi_lu *lu, void *priv, char *path,
-				char *bsopts, struct bs_open_info *oinfo)
+static tgtadm_err bs_glfs_create(struct scsi_lu *lu,
+				struct bs_data *bsd, char *bsopts,
+				struct bs_open_info *oinfo)
 {
 	tgtadm_err adm_err;
 
-	adm_err = bs_glfs_init(lu, priv, bsopts);
+	adm_err = bs_glfs_init(lu, bsd->priv, bsopts);
 	if (adm_err)
 		return adm_err;
 
-	if (bs_glfs_open(lu, priv, path, oinfo)) {
-		bs_glfs_exit(lu, priv);
+	if (bs_glfs_open(lu, bsd->priv, bsd->path, oinfo)) {
+		bs_glfs_exit(lu, bsd->priv);
 		return TGTADM_INVALID_REQUEST;
 	}
 	return TGTADM_SUCCESS;
 }
 
-static void bs_glfs_destroy(struct scsi_lu *lu, void *priv)
+static void bs_glfs_destroy(struct scsi_lu *lu, struct bs_data *bsd)
 {
-	bs_glfs_close(lu, priv);
-	bs_glfs_exit(lu, priv);
+	bs_glfs_close(lu, bsd->priv);
+	bs_glfs_exit(lu, bsd->priv);
 }
 
 static struct backingstore_template glfs_bst = {

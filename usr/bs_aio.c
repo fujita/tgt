@@ -318,10 +318,11 @@ retry_getevts:
 	}
 }
 
-static tgtadm_err bs_aio_create(struct scsi_lu *lu, void *priv, char *path,
-				char *bsopts, struct bs_open_info *oinfo)
+static tgtadm_err bs_aio_create(struct scsi_lu *lu,
+				struct bs_data *bsd, char *bsopts,
+				struct bs_open_info *oinfo)
 {
-	struct bs_aio_info *info = priv;
+	struct bs_aio_info *info = (struct bs_aio_info *)bsd->priv;
 	uint32_t physical_blk_size = 0;
 	uint64_t aio_size;
 	bool writable = true;
@@ -358,20 +359,21 @@ static tgtadm_err bs_aio_create(struct scsi_lu *lu, void *priv, char *path,
 	info->evt_fd = afd;
 
 	eprintf("open %s, RW, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
-		path, info->lu->tgt->tid, info->lu->lun);
-	aio_fd = backed_file_open(path, O_RDWR|O_LARGEFILE|O_DIRECT, &aio_size,
-				  &physical_blk_size);
+		bsd->path, info->lu->tgt->tid, info->lu->lun);
+	aio_fd = backed_file_open(bsd->path, O_RDWR|O_LARGEFILE|O_DIRECT,
+				  &aio_size, &physical_blk_size);
 	/* If we get access denied, try opening the file in readonly mode */
 	if (aio_fd == -1 && (errno == EACCES || errno == EROFS)) {
 		eprintf("open %s, READONLY, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
-			path, info->lu->tgt->tid, info->lu->lun);
-		aio_fd = backed_file_open(path, O_RDONLY|O_LARGEFILE|O_DIRECT,
+			bsd->path, info->lu->tgt->tid, info->lu->lun);
+		aio_fd = backed_file_open(bsd->path,
+					  O_RDONLY|O_LARGEFILE|O_DIRECT,
 					  &aio_size, &physical_blk_size);
 		writable = false;
 	}
 	if (aio_fd < 0) {
 		eprintf("failed to open %s, for tgt:%d lun:%"PRId64 ", %m\n",
-			path, info->lu->tgt->tid, info->lu->lun);
+			bsd->path, info->lu->tgt->tid, info->lu->lun);
 		tgt_event_del(afd);
 		close(afd);
 		io_destroy(info->ctx);
@@ -379,7 +381,7 @@ static tgtadm_err bs_aio_create(struct scsi_lu *lu, void *priv, char *path,
 	}
 
 	eprintf("%s opened successfully for tgt:%d lun:%"PRId64 "\n",
-		path, info->lu->tgt->tid, info->lu->lun);
+		bsd->path, info->lu->tgt->tid, info->lu->lun);
 
 	info->fd = aio_fd;
 	oinfo->size = aio_size;
@@ -394,9 +396,9 @@ close_ctx:
 	return TGTADM_UNKNOWN_ERR;
 }
 
-static void bs_aio_destroy(struct scsi_lu *lu, void *priv)
+static void bs_aio_destroy(struct scsi_lu *lu, struct bs_data *bsd)
 {
-	struct bs_aio_info *info = priv;
+	struct bs_aio_info *info = (struct bs_aio_info *)bsd->priv;
 
 	close(info->fd);
 	tgt_event_del(info->evt_fd);

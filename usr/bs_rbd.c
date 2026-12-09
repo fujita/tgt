@@ -627,26 +627,27 @@ static void bs_rbd_exit(struct scsi_lu *lu, void *priv)
 	rados_shutdown(rbd->cluster);
 }
 
-static tgtadm_err bs_rbd_create(struct scsi_lu *lu, void *priv, char *path,
-				char *bsopts, struct bs_open_info *oinfo)
+static tgtadm_err bs_rbd_create(struct scsi_lu *lu,
+				struct bs_data *bsd, char *bsopts,
+				struct bs_open_info *oinfo)
 {
 	tgtadm_err adm_err;
 
-	adm_err = bs_rbd_init(lu, priv, bsopts);
+	adm_err = bs_rbd_init(lu, bsd->priv, bsopts);
 	if (adm_err)
 		return adm_err;
 
-	if (bs_rbd_open(lu, priv, path, oinfo)) {
-		bs_rbd_exit(lu, priv);
+	if (bs_rbd_open(lu, bsd->priv, bsd->path, oinfo)) {
+		bs_rbd_exit(lu, bsd->priv);
 		return TGTADM_INVALID_REQUEST;
 	}
 	return TGTADM_SUCCESS;
 }
 
-static void bs_rbd_destroy(struct scsi_lu *lu, void *priv)
+static void bs_rbd_destroy(struct scsi_lu *lu, struct bs_data *bsd)
 {
-	bs_rbd_close(lu, priv);
-	bs_rbd_exit(lu, priv);
+	bs_rbd_close(lu, bsd->priv);
+	bs_rbd_exit(lu, bsd->priv);
 }
 
 static struct backingstore_template rbd_bst = {

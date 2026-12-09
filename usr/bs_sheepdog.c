@@ -1416,11 +1416,11 @@ static void bs_sheepdog_release(struct scsi_lu *lu, void *priv)
 	dprintf("cleaned logical unit %p safely\n", lu);
 }
 
-static tgtadm_err bs_sheepdog_create(struct scsi_lu *lu, void *priv,
-				     char *path, char *bsopts,
+static tgtadm_err bs_sheepdog_create(struct scsi_lu *lu,
+				     struct bs_data *bsd, char *bsopts,
 				     struct bs_open_info *oinfo)
 {
-	struct bs_thread_info *info = priv;
+	struct bs_thread_info *info = (struct bs_thread_info *)bsd->priv;
 	struct sheepdog_access_info *ai =
 		(struct sheepdog_access_info *)(info + 1);
 	tgtadm_err adm_err;
@@ -1434,8 +1434,8 @@ static tgtadm_err bs_sheepdog_create(struct scsi_lu *lu, void *priv,
 	if (adm_err)
 		return adm_err;
 
-	if (sd_open(ai, path, 0)) {
-		bs_sheepdog_release(lu, priv);
+	if (sd_open(ai, bsd->path, 0)) {
+		bs_sheepdog_release(lu, bsd->priv);
 		return TGTADM_INVALID_REQUEST;
 	}
 
@@ -1444,14 +1444,14 @@ static tgtadm_err bs_sheepdog_create(struct scsi_lu *lu, void *priv,
 	return TGTADM_SUCCESS;
 }
 
-static void bs_sheepdog_destroy(struct scsi_lu *lu, void *priv)
+static void bs_sheepdog_destroy(struct scsi_lu *lu, struct bs_data *bsd)
 {
-	struct bs_thread_info *info = priv;
+	struct bs_thread_info *info = (struct bs_thread_info *)bsd->priv;
 	struct sheepdog_access_info *ai =
 		(struct sheepdog_access_info *)(info + 1);
 
 	sd_close(ai);
-	bs_sheepdog_release(lu, priv);
+	bs_sheepdog_release(lu, bsd->priv);
 }
 
 static struct backingstore_template sheepdog_bst = {

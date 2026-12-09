@@ -36,8 +36,9 @@ int bs_null_cmd_submit(struct scsi_cmd *cmd)
 	return 0;
 }
 
-static tgtadm_err bs_null_create(struct scsi_lu *lu, void *priv, char *path,
-				 char *bsopts, struct bs_open_info *oinfo)
+static tgtadm_err bs_null_create(struct scsi_lu *lu,
+				 struct bs_data *bsd, char *bsopts,
+				 struct bs_open_info *oinfo)
 {
 	oinfo->size = NULL_BS_DEV_SIZE;
 	dprintf("NULL backing store open, size: %" PRIu64 "\n", oinfo->size);

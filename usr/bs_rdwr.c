@@ -418,21 +418,22 @@ verify:
 	}
 }
 
-static tgtadm_err bs_rdwr_create(struct scsi_lu *lu, void *priv, char *path,
-				 char *bsopts, struct bs_open_info *oinfo)
+static tgtadm_err bs_rdwr_create(struct scsi_lu *lu,
+				 struct bs_data *bsd, char *bsopts,
+				 struct bs_open_info *oinfo)
 {
-	struct bs_thread_info *info = priv;
+	struct bs_thread_info *info = (struct bs_thread_info *)bsd->priv;
 	uint32_t physical_blk_size = 0;
 	uint64_t rdwr_size;
 	bool writable = true;
 	tgtadm_err adm_err;
 	int rdwr_fd;
 
-	rdwr_fd = backed_file_open(path, O_RDWR|O_LARGEFILE|lu->bsoflags,
+	rdwr_fd = backed_file_open(bsd->path, O_RDWR|O_LARGEFILE|lu->bsoflags,
 				   &rdwr_size, &physical_blk_size);
 	/* If we get access denied, try opening the file in readonly mode */
 	if (rdwr_fd == -1 && (errno == EACCES || errno == EROFS)) {
-		rdwr_fd = backed_file_open(path,
+		rdwr_fd = backed_file_open(bsd->path,
 					   O_RDONLY|O_LARGEFILE|lu->bsoflags,
 					   &rdwr_size, &physical_blk_size);
 		writable = false;
@@ -446,19 +447,19 @@ static tgtadm_err bs_rdwr_create(struct scsi_lu *lu, void *priv, char *path,
 		return adm_err;
 	}
 
-	((struct bs_rdwr_info *)priv)->fd = rdwr_fd;
-	((struct bs_rdwr_info *)priv)->size = rdwr_size;
+	((struct bs_rdwr_info *)bsd->priv)->fd = rdwr_fd;
+	((struct bs_rdwr_info *)bsd->priv)->size = rdwr_size;
 	oinfo->size = rdwr_size;
 	oinfo->writable = writable;
 	oinfo->physical_blk_size = physical_blk_size;
 	return 0;
 }
 
-static void bs_rdwr_destroy(struct scsi_lu *lu, void *priv)
+static void bs_rdwr_destroy(struct scsi_lu *lu, struct bs_data *bsd)
 {
-	struct bs_thread_info *info = priv;
+	struct bs_thread_info *info = (struct bs_thread_info *)bsd->priv;
 
-	close(((struct bs_rdwr_info *)priv)->fd);
+	close(((struct bs_rdwr_info *)bsd->priv)->fd);
 	bs_thread_close(info);
 }
 
