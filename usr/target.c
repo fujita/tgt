@@ -418,63 +418,72 @@ static void update_lbppbe(struct scsi_lu *lu, int physical_blk_size)
 	}
 }
 
-/* Close what lu_backing_open() opened. */
-static void lu_backing_close(struct scsi_lu *lu)
-{
-	if (lu->bst->bs_close)
-		lu->bst->bs_close(lu, bs_priv(lu));
-}
-
-/* Open path with the backing store and apply what it reports. */
-static int lu_backing_open(struct scsi_lu *lu, char *path)
+/*
+ * Change the medium of the logical unit: close the one it has, if any,
+ * and open path with the backing store, unless path is NULL. This is
+ * the only place that opens and closes the backing store. The caller
+ * makes sure that the logical unit has no command in progress.
+ */
+static tgtadm_err lu_medium_set(struct scsi_lu *lu, char *path)
 {
 	struct bs_open_info oinfo = {
 		.size = 0,
 		.writable = true,
 		.physical_blk_size = 0,
 	};
+	char *copy = NULL;
+
+	if (path) {
+		copy = strdup(path);
+		if (!copy)
+			return TGTADM_NOMEM;
+	}
+
+	if (lu->path) {
+		if (lu->bst->bs_close)
+			lu->bst->bs_close(lu, bs_priv(lu));
+		free(lu->path);
+		lu->path = NULL;
+		lu->size = 0;
+	}
+
+	if (!path)
+		return TGTADM_SUCCESS;
 
 	if (lu->bst->bs_open &&
-	    lu->bst->bs_open(lu, bs_priv(lu), path, &oinfo))
-		return -1;
+	    lu->bst->bs_open(lu, bs_priv(lu), path, &oinfo)) {
+		free(copy);
+		return TGTADM_INVALID_REQUEST;
+	}
 
+	lu->path = copy;
 	lu->size = oinfo.size;
 	lu->backing_writable = oinfo.writable;
 	if (!lu->attrs.no_auto_lbppbe)
 		update_lbppbe(lu, oinfo.physical_blk_size);
-	return 0;
+	return TGTADM_SUCCESS;
 }
 
 tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 				  char *path)
 {
-	if (lu->path) {
-		int ret;
+	tgtadm_err adm_err;
 
+	if (lu->path) {
 		if (lu->attrs.online)
 			return TGTADM_INVALID_REQUEST;
 
 		if (lu_cmd_active(lu))
 			return TGTADM_LUN_ACTIVE;
 
-		ret = lu->dev_type_template.lu_offline(lu);
-		if (ret)
-			return ret;
-
-		lu_backing_close(lu);
-		free(lu->path);
-		lu->size = 0;
-		lu->path = NULL;
+		adm_err = lu->dev_type_template.lu_offline(lu);
+		if (adm_err)
+			return adm_err;
 	}
 
-	path = strdup(path);
-	if (!path)
-		return TGTADM_NOMEM;
-
-	if (lu_backing_open(lu, path)) {
-		free(path);
-		return TGTADM_INVALID_REQUEST;
-	}
+	adm_err = lu_medium_set(lu, path);
+	if (adm_err)
+		return adm_err;
 
 	/*
 	 * The admin set readonly for the old file. Do not keep it for the
@@ -483,7 +492,6 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 	lu->attrs.readonly = 0;
 	/* Nor the block descriptor that a MODE SELECT sent for the old file */
 	lu->mode_block_descriptor_set = false;
-	lu->path = path;
 	return lu->dev_type_template.lu_online(lu);
 }
 
@@ -795,10 +803,7 @@ tgtadm_err tgt_device_destroy(int tid, uint64_t lun, int force)
 	if (lu->dev_type_template.lu_exit)
 		lu->dev_type_template.lu_exit(lu);
 
-	if (lu->path) {
-		free(lu->path);
-		lu_backing_close(lu);
-	}
+	lu_medium_set(lu, NULL);
 
 	if (lu->bst->bs_exit)
 		lu->bst->bs_exit(lu, bs_priv(lu));
@@ -902,27 +907,16 @@ tgtadm_err dtd_load_unload(int tid, uint64_t lun, int load, char *file)
 	if (lu_cmd_active(lu))
 		return TGTADM_LUN_ACTIVE;
 
-	if (lu->path) {
-		lu_backing_close(lu);
-		free(lu->path);
-		lu->path = NULL;
-	}
-
-	lu->size = 0;
+	lu_medium_set(lu, NULL);
 
 	adm_err = lu->dev_type_template.lu_offline(lu);
 	if (adm_err)
 		return adm_err;
 
 	if (load) {
-		lu->path = strdup(file);
-		if (!lu->path)
-			return TGTADM_NOMEM;
-		if (lu_backing_open(lu, file)) {
-			free(lu->path);
-			lu->path = NULL;
-			return TGTADM_UNSUPPORTED_OPERATION;
-		}
+		adm_err = lu_medium_set(lu, file);
+		if (adm_err)
+			return adm_err;
 		adm_err = lu->dev_type_template.lu_online(lu);
 	}
 	return adm_err;
