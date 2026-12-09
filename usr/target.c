@@ -422,7 +422,6 @@ static void update_lbppbe(struct scsi_lu *lu, int physical_blk_size)
 static int lu_backing_open(struct scsi_lu *lu, char *path)
 {
 	struct bs_open_info oinfo = {
-		.fd = -1,
 		.size = 0,
 		.writable = true,
 		.physical_blk_size = 0,
@@ -431,7 +430,6 @@ static int lu_backing_open(struct scsi_lu *lu, char *path)
 	if (lu->bst->bs_open(lu, bs_priv(lu), path, &oinfo))
 		return -1;
 
-	lu->fd = oinfo.fd;
 	lu->size = oinfo.size;
 	lu->backing_writable = oinfo.writable;
 	if (!lu->attrs.no_auto_lbppbe)
@@ -457,7 +455,6 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 
 		lu->bst->bs_close(lu, bs_priv(lu));
 		free(lu->path);
-		lu->fd = 0;
 		lu->size = 0;
 		lu->path = NULL;
 	}
@@ -907,7 +904,6 @@ tgtadm_err dtd_load_unload(int tid, uint64_t lun, int load, char *file)
 	}
 
 	lu->size = 0;
-	lu->fd = 0;
 
 	adm_err = lu->dev_type_template.lu_offline(lu);
 	if (adm_err)

@@ -215,8 +215,6 @@ struct device_type_template {
 
 /* What bs_open() found out about the backing store. */
 struct bs_open_info {
-	/* The file descriptor, or -1 if the backing store has none. */
-	int fd;
 	uint64_t size;
 	/* false if the backing store could be opened only for reading. */
 	bool writable;
@@ -240,8 +238,8 @@ struct backingstore_template {
 	 * in progress.
 	 *
 	 * bs_open() reports what it found out in *oinfo. The caller fills
-	 * *oinfo with defaults (no fd, size 0, writable, block size
-	 * unknown) before the call, so bs_open() sets only what it knows.
+	 * *oinfo with defaults (size 0, writable, block size unknown)
+	 * before the call, so bs_open() sets only what it knows.
 	 * bs_open() does not change the attributes of the logical unit;
 	 * the caller applies *oinfo.
 	 *
@@ -309,15 +307,16 @@ struct registration {
  * The private data of the backing store is:
  *
  *   rdwr, mmc, smc  struct bs_rdwr_info (struct bs_thread_info, then
- *                   the size of the open file)
+ *                   the fd and the size of the open file)
  *   ssc             struct bs_ssc_info (struct bs_thread_info, then
- *                   struct ssc_info)
+ *                   the fd of the open file and struct ssc_info)
  *   rbd             struct bs_thread_info, then struct active_rbd
  *   glfs            struct bs_thread_info, then struct active_glfs
  *   sheepdog        struct bs_thread_info, then
  *                   struct sheepdog_access_info
  *   aio             struct bs_aio_info
- *   null, sg        none
+ *   sg              struct bs_sg_info (the fd of the open device)
+ *   null            none
  *
  * A backing store that uses worker threads puts struct bs_thread_info
  * first, because bs_thread_cmd_submit() finds it with BS_THREAD_I().
@@ -325,7 +324,6 @@ struct registration {
  * All of it is freed with the logical unit.
  */
 struct scsi_lu {
-	int fd;
 	uint64_t size;
 	uint64_t lun;
 	char *path;

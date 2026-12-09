@@ -130,10 +130,16 @@ static void bs_sg_cmd_setup(struct sg_io_hdr *hdr,
 	hdr->flags = 0;
 }
 
+/* The private data of the sg backing store */
+struct bs_sg_info {
+	/* The sg device that bs_sg_open() opened */
+	int fd;
+};
+
 static int bs_sg_cmd_submit(struct scsi_cmd *cmd)
 {
-	struct scsi_lu *dev = cmd->dev;
-	int fd = dev->fd;
+	struct bs_sg_info *info = bs_priv(cmd->dev);
+	int fd = info->fd;
 	struct sg_io_hdr io_hdr;
 	int err = 0;
 
@@ -284,7 +290,7 @@ static int bs_sg_open(struct scsi_lu *lu, void *priv, char *path,
 		goto close_fd;
 	}
 
-	oinfo->fd = sg_fd;
+	((struct bs_sg_info *)priv)->fd = sg_fd;
 	return 0;
 
 close_fd:
@@ -294,13 +300,15 @@ close_fd:
 
 static void bs_sg_close(struct scsi_lu *lu, void *priv)
 {
-	tgt_event_del(lu->fd);
-	close(lu->fd);
+	struct bs_sg_info *info = priv;
+
+	tgt_event_del(info->fd);
+	close(info->fd);
 }
 
 static struct backingstore_template sg_bst = {
 	.bs_name		= "sg",
-	.bs_datasize		= 0,
+	.bs_datasize		= sizeof(struct bs_sg_info),
 	.bs_open		= bs_sg_open,
 	.bs_close		= bs_sg_close,
 	.bs_cmd_submit		= bs_sg_cmd_submit,

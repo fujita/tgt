@@ -52,7 +52,8 @@ static void cmd_error_sense(struct scsi_cmd *cmd, uint8_t key, uint16_t asc)
 struct bs_rdwr_info {
 	/* First, so that BS_THREAD_I() works. */
 	struct bs_thread_info thread;
-	/* The size of the file that bs_rdwr_open() opened */
+	/* The file that bs_rdwr_open() opened, and its size */
+	int fd;
 	uint64_t size;
 };
 
@@ -72,6 +73,7 @@ static struct bs_rdwr_info *bs_rdwr_priv(struct scsi_lu *lu)
 static void bs_rdwr_get_lba_status(struct scsi_cmd *cmd)
 {
 	struct scsi_lu *lu = cmd->dev;
+	int fd = bs_rdwr_priv(lu)->fd;
 	uint64_t size = bs_rdwr_priv(lu)->size;
 	uint8_t buf[8 + 16 * LBA_STATUS_MAX_DESCS];
 	uint32_t alloc_len = get_unaligned_be32(&cmd->scb[10]);
@@ -85,11 +87,11 @@ static void bs_rdwr_get_lba_status(struct scsi_cmd *cmd)
 	while (offset < size && n < LBA_STATUS_MAX_DESCS) {
 		/* Find the extent [offset, end) */
 		dealloc = 0;
-		end = lseek(lu->fd, offset, SEEK_HOLE);
+		end = lseek(fd, offset, SEEK_HOLE);
 		if (end == offset) {
 			/* offset is in a hole */
 			dealloc = 1;
-			end = lseek(lu->fd, offset, SEEK_DATA);
+			end = lseek(fd, offset, SEEK_DATA);
 			if (end < 0 && errno == ENXIO)
 				/* The hole goes to the end of the file */
 				end = size;
@@ -126,7 +128,7 @@ static void bs_rdwr_get_lba_status(struct scsi_cmd *cmd)
 static void bs_rdwr_request(struct scsi_cmd *cmd)
 {
 	int ret = 0;
-	int fd = cmd->dev->fd;
+	int fd = bs_rdwr_priv(cmd->dev)->fd;
 	uint32_t length = 0;
 	char *tmpbuf;
 	size_t blocksize;
@@ -436,8 +438,8 @@ static int bs_rdwr_open(struct scsi_lu *lu, void *priv, char *path,
 	if (rdwr_fd < 0)
 		return rdwr_fd;
 
+	((struct bs_rdwr_info *)priv)->fd = rdwr_fd;
 	((struct bs_rdwr_info *)priv)->size = rdwr_size;
-	oinfo->fd = rdwr_fd;
 	oinfo->size = rdwr_size;
 	oinfo->writable = writable;
 	oinfo->physical_blk_size = physical_blk_size;
@@ -446,7 +448,7 @@ static int bs_rdwr_open(struct scsi_lu *lu, void *priv, char *path,
 
 static void bs_rdwr_close(struct scsi_lu *lu, void *priv)
 {
-	close(lu->fd);
+	close(((struct bs_rdwr_info *)priv)->fd);
 }
 
 static tgtadm_err bs_rdwr_init(struct scsi_lu *lu, void *priv, char *bsopts)

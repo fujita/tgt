@@ -47,12 +47,19 @@
 struct bs_ssc_info {
 	/* First, so that BS_THREAD_I() works. */
 	struct bs_thread_info thread;
+	/* The tape image that bs_ssc_open() opened */
+	int fd;
 	struct ssc_info ssc;
 };
 
 static struct ssc_info *bs_ssc_priv(struct scsi_lu *lu)
 {
 	return &((struct bs_ssc_info *)BS_THREAD_I(lu))->ssc;
+}
+
+static int bs_ssc_fd(struct scsi_lu *lu)
+{
+	return ((struct bs_ssc_info *)BS_THREAD_I(lu))->fd;
 }
 
 #define SENSE_FILEMARK	0x80
@@ -91,7 +98,7 @@ static int skip_next_header(struct scsi_lu *lu)
 	struct ssc_info *ssc = bs_ssc_priv(lu);
 	struct blk_header_info *h = &ssc->c_blk;
 
-	return ssc_read_blkhdr(lu->fd, h, h->next);
+	return ssc_read_blkhdr(bs_ssc_fd(lu), h, h->next);
 }
 
 static int skip_prev_header(struct scsi_lu *lu)
@@ -100,7 +107,7 @@ static int skip_prev_header(struct scsi_lu *lu)
 	struct ssc_info *ssc = bs_ssc_priv(lu);
 	struct blk_header_info *h = &ssc->c_blk;
 
-	rd = ssc_read_blkhdr(lu->fd, h, h->prev);
+	rd = ssc_read_blkhdr(bs_ssc_fd(lu), h, h->prev);
 	if (rd)
 		return 1;
 	if (h->blk_type == BLK_BOT)
@@ -115,9 +122,9 @@ static int resp_rewind(struct scsi_lu *lu)
 	struct ssc_info *ssc = bs_ssc_priv(lu);
 	struct blk_header_info *h = &ssc->c_blk;
 
-	fd = lu->fd;
+	fd = bs_ssc_fd(lu);
 
-	dprintf("*** Backing store fd: %s %d %d ***\n", lu->path, lu->fd, fd);
+	dprintf("*** Backing store fd: %s %d ***\n", lu->path, fd);
 
 	rd = ssc_read_blkhdr(fd, h, 0);
 	if (rd) {
@@ -143,7 +150,7 @@ static int append_blk(struct scsi_cmd *cmd, uint8_t *data,
 	struct blk_header_info e, *eod = &e;
 	ssize_t ret;
 
-	fd = cmd->dev->fd;
+	fd = bs_ssc_fd(cmd->dev);
 	*curr = ssc->c_blk;
 
 	dprintf("B4 update     : prev/curr/next"
@@ -364,7 +371,7 @@ static int resp_var_read(struct scsi_cmd *cmd, uint8_t *buf, uint32_t length,
 		}
 	}
 
-	ret = pread(cmd->dev->fd, buf, length, h->curr + SSC_BLK_HDR_SIZE);
+	ret = pread(bs_ssc_fd(cmd->dev), buf, length, h->curr + SSC_BLK_HDR_SIZE);
 	if (ret != length) {
 		sense_data_build(cmd, MEDIUM_ERROR, ASC_READ_ERROR);
 		result = SAM_STAT_CHECK_CONDITION;
@@ -394,7 +401,7 @@ static int resp_fixed_read(struct scsi_cmd *cmd, uint8_t *buf, uint32_t length,
 	uint32_t block_length = ssc_get_block_length(cmd->dev);
 
 	count = get_unaligned_be24(&cmd->scb[2]);
-	fd = cmd->dev->fd;
+	fd = bs_ssc_fd(cmd->dev);
 	ret = 0;
 
 	/*
@@ -494,7 +501,7 @@ static void tape_rdwr_request(struct scsi_cmd *cmd)
 			append_blk(cmd, scsi_get_out_buffer(cmd), 0,
 					0, BLK_FILEMARK);
 
-		fsync(cmd->dev->fd);
+		fsync(bs_ssc_fd(cmd->dev));
 		break;
 
 	case READ_6:
@@ -758,7 +765,7 @@ static int bs_ssc_open(struct scsi_lu *lu, void *priv, char *path,
 	}
 
 	dprintf("Media size: %d, media type: %s\n", h->blk_sz, cart);
-	oinfo->fd = ssc_fd;
+	((struct bs_ssc_info *)priv)->fd = ssc_fd;
 	oinfo->size = ssc_size;
 	return 0;
 
@@ -776,7 +783,7 @@ static void bs_ssc_exit(struct scsi_lu *lu, void *priv)
 static void bs_ssc_close(struct scsi_lu *lu, void *priv)
 {
 	dprintf("##### Close #####\n");
-	close(lu->fd);
+	close(((struct bs_ssc_info *)priv)->fd);
 }
 
 static struct backingstore_template ssc_bst = {

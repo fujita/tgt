@@ -57,6 +57,8 @@ struct bs_aio_info {
 	int resubmit;
 
 	struct scsi_lu *lu;
+	/* The file that bs_aio_open() opened */
+	int fd;
 	int evt_fd;
 
 	struct iocb iocb_arr[AIO_MAX_IODEPTH];
@@ -80,7 +82,7 @@ static void bs_aio_iocb_prep(struct bs_aio_info *info, int idx,
 	iocb->data = cmd;
 	iocb->key = 0;
 	iocb->aio_reqprio = 0;
-	iocb->aio_fildes = info->lu->fd;
+	iocb->aio_fildes = info->fd;
 
 	switch (scsi_op) {
 	case WRITE_6:
@@ -346,7 +348,7 @@ static int bs_aio_open(struct scsi_lu *lu, void *priv, char *path,
 	eprintf("%s opened successfully for tgt:%d lun:%"PRId64 "\n",
 		path, info->lu->tgt->tid, info->lu->lun);
 
-	oinfo->fd = aio_fd;
+	info->fd = aio_fd;
 	oinfo->size = aio_size;
 	oinfo->writable = writable;
 	oinfo->physical_blk_size = physical_blk_size;
@@ -355,7 +357,9 @@ static int bs_aio_open(struct scsi_lu *lu, void *priv, char *path,
 
 static void bs_aio_close(struct scsi_lu *lu, void *priv)
 {
-	close(lu->fd);
+	struct bs_aio_info *info = priv;
+
+	close(info->fd);
 }
 
 static tgtadm_err bs_aio_init(struct scsi_lu *lu, void *priv, char *bsopts)
