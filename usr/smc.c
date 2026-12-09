@@ -526,11 +526,6 @@ static tgtadm_err smc_lu_init(struct scsi_lu *lu)
 	return TGTADM_SUCCESS;
 }
 
-static void smc_lu_exit(struct scsi_lu *lu)
-{
-	dprintf("Medium Changer shutdown() called\n");
-}
-
 static tgtadm_err slot_insert(struct list_head *head, int element_type, int address)
 {
 	struct slot *s;
@@ -554,6 +549,17 @@ static void slot_remove(struct slot *s)
 {
 	list_del(&s->slot_siblings);
 	free(s);
+}
+
+static void smc_lu_exit(struct scsi_lu *lu)
+{
+	struct smc_info *smc = dtype_priv(lu);
+	struct slot *s, *next;
+
+	list_for_each_entry_safe(s, next, &smc->slots, slot_siblings)
+		slot_remove(s);
+	free(smc->media_home);
+	spc_lu_exit(lu);
 }
 
 /**
