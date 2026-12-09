@@ -36,7 +36,7 @@
 #include "tgtadm_error.h"
 #include "spc.h"
 
-static void scc_lu_init(struct scsi_lu *lu)
+static tgtadm_err scc_lu_init(struct scsi_lu *lu)
 {
 	spc_lu_init(lu);
 
@@ -47,6 +47,7 @@ static void scc_lu_init(struct scsi_lu *lu)
 	lu->attrs.version_desc[2] = 0x01fb; /* SCC-2 */
 
 	lu->dev_type_template.lu_online(lu);
+	return TGTADM_SUCCESS;
 }
 
 /*

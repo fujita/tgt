@@ -482,9 +482,29 @@ sense:
 	return SAM_STAT_CHECK_CONDITION;
 }
 
-static void smc_lu_init(struct scsi_lu *lu)
+static char *smc_mode_pages[] = {
+	/* Vendor uniq - However most apps seem to call for mode page 0*/
+	"0:0:0",
+	/* Control page */
+	"0x0a:0:10:2:0:0:0:0:0:0:0:2:0",
+	/* Control Extensions mode page:  TCMOS:1 */
+	"0x0a:1:0x1c:0x04:0x00:0x00",
+	/* Power Condition */
+	"0x1a:0:10:8:0:0:0:0:0:0:0:0:0",
+	/* Informational Exceptions Control page */
+	"0x1c:0:10:8:0:0:0:0:0:0:0:0:0",
+	/* Address Assignment */
+	"0x1d:0:0x12:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0",
+	/* Transport Geometry Params */
+	"0x1e:0:2:0:0",
+	/* Device Capabilities */
+	"0x1f:0:0x12:15:7:15:15:15:15:0:0:0:0:15:15:15:15:0:0:0:0",
+};
+
+static tgtadm_err smc_lu_init(struct scsi_lu *lu)
 {
 	struct smc_info *smc = dtype_priv(lu);
+	tgtadm_err adm_err;
 
 	spc_lu_init(lu);
 
@@ -494,27 +514,16 @@ static void smc_lu_init(struct scsi_lu *lu)
 	lu->attrs.version_desc[1] = 0x0960; /* iSCSI */
 	lu->attrs.version_desc[2] = 0x0300; /* SPC-3 */
 
-	/* Vendor uniq - However most apps seem to call for mode page 0*/
-	add_mode_page(lu, "0:0:0");
-	/* Control page */
-	add_mode_page(lu, "0x0a:0:10:2:0:0:0:0:0:0:0:2:0");
-	/* Control Extensions mode page:  TCMOS:1 */
-	add_mode_page(lu, "0x0a:1:0x1c:0x04:0x00:0x00");
-	/* Power Condition */
-	add_mode_page(lu, "0x1a:0:10:8:0:0:0:0:0:0:0:0:0");
-	/* Informational Exceptions Control page */
-	add_mode_page(lu, "0x1c:0:10:8:0:0:0:0:0:0:0:0:0");
-	/* Address Assignment */
-	add_mode_page(lu, "0x1d:0:0x12:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0");
-	/* Transport Geometry Params */
-	add_mode_page(lu, "0x1e:0:2:0:0");
-	/* Device Capabilities */
-	add_mode_page(lu, "0x1f:0:0x12:15:7:15:15:15:15:0:0:0:0:15:15:15:15:0:0:0:0");
-
 	INIT_LIST_HEAD(&smc->slots);
+
+	adm_err = spc_add_mode_pages(lu, smc_mode_pages,
+				     ARRAY_SIZE(smc_mode_pages));
+	if (adm_err)
+		return adm_err;
 
 	lu->dev_type_template.lu_online(lu); /* Library will now report as Online */
 	lu->attrs.removable = 1; /* Default to removable media */
+	return TGTADM_SUCCESS;
 }
 
 static void smc_lu_exit(struct scsi_lu *lu)

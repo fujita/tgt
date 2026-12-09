@@ -1828,7 +1828,7 @@ static int check_mode_page(struct scsi_lu *lu, long pcode, long subpcode,
 	return 0;
 }
 
-tgtadm_err add_mode_page(struct scsi_lu *lu, char *p)
+static tgtadm_err add_mode_page(struct scsi_lu *lu, char *p)
 {
 	tgtadm_err adm_err = TGTADM_SUCCESS;
 	int i, tmp;
@@ -2205,6 +2205,25 @@ void spc_lu_init(struct scsi_lu *lu)
 	lu_vpd[PCODE_OFFSET(0xb2)]->vpd_update(lu, NULL);
 
 	lu->dev_type_template.lu_offline(lu);
+}
+
+/*
+ * Add the mode pages in order. On failure, free all mode pages of the
+ * logical unit and return the error.
+ */
+tgtadm_err spc_add_mode_pages(struct scsi_lu *lu, char *const *pages, int nr)
+{
+	tgtadm_err adm_err;
+	int i;
+
+	for (i = 0; i < nr; i++) {
+		adm_err = add_mode_page(lu, pages[i]);
+		if (adm_err) {
+			spc_lu_exit(lu);
+			return adm_err;
+		}
+	}
+	return TGTADM_SUCCESS;
 }
 
 void spc_lu_exit(struct scsi_lu *lu)

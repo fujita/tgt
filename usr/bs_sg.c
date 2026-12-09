@@ -340,9 +340,10 @@ static int bs_sg_rw(int host_no, struct scsi_cmd *cmd)
 	return SAM_STAT_CHECK_CONDITION;
 }
 
-static void bs_sg_lu_init(struct scsi_lu *lu)
+static tgtadm_err bs_sg_lu_init(struct scsi_lu *lu)
 {
 	spc_lu_init(lu);
+	return TGTADM_SUCCESS;
 }
 
 static const uint8_t sg_no_medium_ops[] = {

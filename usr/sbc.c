@@ -648,8 +648,26 @@ sense:
 	return SAM_STAT_CHECK_CONDITION;
 }
 
-static void sbc_lu_init(struct scsi_lu *lu)
+static char *sbc_mode_pages[] = {
+	/* Vendor uniq - However most apps seem to call for mode page 0*/
+	"0:0:0",
+	/* Disconnect page */
+	"2:0:14:0x80:0x80:0:0xa:0:0:0:0:0:0:0:0:0:0",
+	/* Caching Page */
+	"8:0:18:0x14:0:0xff:0xff:0:0:"
+	"0xff:0xff:0xff:0xff:0x80:0x14:0:0:0:0:0:0",
+	/* Control page */
+	"0x0a:0:10:2:0x10:0:0:0:0:0:0:2:0",
+	/* Control Extensions mode page:  TCMOS:1 */
+	"0x0a:1:0x1c:0x04:0x00:0x00",
+	/* Informational Exceptions Control page */
+	"0x1c:0:10:8:0:0:0:0:0:0:0:0:0",
+};
+
+static tgtadm_err sbc_lu_init(struct scsi_lu *lu)
 {
+	tgtadm_err adm_err;
+
 	spc_lu_init(lu);
 
 	strncpy(lu->attrs.product_id, "VIRTUAL-DISK", sizeof(lu->attrs.product_id));
@@ -661,13 +679,12 @@ static void sbc_lu_init(struct scsi_lu *lu)
 		/* if unset, use default shift */
 		lu->logical_blk_shift = blk_shift;
 
-	/* Vendor uniq - However most apps seem to call for mode page 0*/
-	add_mode_page(lu, "0:0:0");
-	/* Disconnect page */
-	add_mode_page(lu, "2:0:14:0x80:0x80:0:0xa:0:0:0:0:0:0:0:0:0:0");
-	/* Caching Page */
-	add_mode_page(lu, "8:0:18:0x14:0:0xff:0xff:0:0:"
-		      "0xff:0xff:0xff:0xff:0x80:0x14:0:0:0:0:0:0");
+	adm_err = spc_add_mode_pages(lu, sbc_mode_pages,
+				     ARRAY_SIZE(sbc_mode_pages));
+	if (adm_err)
+		return adm_err;
+
+	/* Changeable bits of the Caching Page */
 	{
 		uint8_t mask[18];
 		memset(mask, 0, sizeof(mask));
@@ -676,8 +693,7 @@ static void sbc_lu_init(struct scsi_lu *lu)
 		set_mode_page_changeable_mask(lu, 8, 0, mask);
 	}
 
-	/* Control page */
-	add_mode_page(lu, "0x0a:0:10:2:0x10:0:0:0:0:0:0:2:0");
+	/* Changeable bits of the Control page */
 	{
 		uint8_t mask[10];
 		memset(mask, 0, sizeof(mask));
@@ -685,12 +701,7 @@ static void sbc_lu_init(struct scsi_lu *lu)
 
 		set_mode_page_changeable_mask(lu, 0x0a, 0, mask);
 	}
-
-	/* Control Extensions mode page:  TCMOS:1 */
-	add_mode_page(lu, "0x0a:1:0x1c:0x04:0x00:0x00");
-
-	/* Informational Exceptions Control page */
-	add_mode_page(lu, "0x1c:0:10:8:0:0:0:0:0:0:0:0:0");
+	return TGTADM_SUCCESS;
 }
 
 /*

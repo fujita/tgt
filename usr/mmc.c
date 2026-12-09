@@ -2187,7 +2187,52 @@ static int mmc_mode_sense(int host_no, struct scsi_cmd *cmd)
 	return spc_mode_sense(host_no, cmd);
 }
 
-static void mmc_lu_init(struct scsi_lu *lu)
+/*
+ * Default mode pages
+ * Ref: mmc6r00.pdf 7.2.2 (Table 649)
+ */
+static char *mmc_mode_pages[] = {
+	/* Vendor uniq - However most apps seem to call for mode page 0*/
+	"0:0:0",
+	/* Read/Write Error Recovery */
+	"1:0:10:0:8:0:0:0:0:8:0:0:0",
+	/* MRW */
+	"3:0:6:0:0:0:0:0:0",
+	/* Write Parameter
+	 * Somebody who knows more about this mode page should be setting
+	 * defaults.
+	"5:0:0",
+	 */
+	/* Caching Page */
+	"8:0:10:0:0:0:0:0:0:0:0:0:0",
+	/* Control page */
+	"0x0a:0:10:2:0:0:0:0:0:0:0:2:0",
+	/* Control Extensions mode page:  TCMOS:1 */
+	"0x0a:1:0x1c:0x04:0x00:0x00",
+	/* Power Condition */
+	"0x1a:0:10:8:0:0:0:0:0:0:0:0:0",
+	/* Informational Exceptions Control page */
+	"0x1c:0:10:8:0:0:0:0:0:0:0:0:0",
+	/* Timeout & Protect */
+	"0x1d:0:10:0:0:7:0:0:2:0:2:0:20",
+	/* MM capabilities */
+	"0x2a:0x00:0x3e:0x3f:0x37:0xf3:0xf3:0x29:"
+	"0x23:0x10:0x8a:0x01:0x00:0x08:0x00:0x10:"
+	"0x8a:0x00:0x00:0x10:0x8a:0x10:0x8a:0x00:"
+	"0x01:0x00:0x00:0x00:0x00:0x10:0x8a:0x00:"
+	"0x05:0x00:0x00:0x10:0x8a:0x00:0x00:0x0b:"
+	"0x06:0x00:0x00:0x08:0x45:0x00:0x00:0x05:"
+	"0x83:0x00:0x00:0x02:0xc2:0x00:0x00:0x00:"
+	"0x00:0x00:0x00:0x00:0x00:0x00:0x00:0x00:"
+	"0x00",
+	/* Write parameters */
+	"0x05:0:0x32:0x62:5:8:0x10:0:0:0:0:0:0:0:"
+	"0x10:0:0x96:0:0:0:0:0:0:0:0:0:0:0:0:0:0:"
+	"0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:"
+	"0:0",
+};
+
+static tgtadm_err mmc_lu_init(struct scsi_lu *lu)
 {
 	spc_lu_init(lu);
 
@@ -2200,49 +2245,8 @@ static void mmc_lu_init(struct scsi_lu *lu)
 
 	lu->attrs.removable = 1;
 
-	/*
-	 * Set up default mode pages
-	 * Ref: mmc6r00.pdf 7.2.2 (Table 649)
-	 */
-
-	/* Vendor uniq - However most apps seem to call for mode page 0*/
-	add_mode_page(lu, "0:0:0");
-	/* Read/Write Error Recovery */
-	add_mode_page(lu, "1:0:10:0:8:0:0:0:0:8:0:0:0");
-	/* MRW */
-	add_mode_page(lu, "3:0:6:0:0:0:0:0:0");
-	/* Write Parameter
-	 * Somebody who knows more about this mode page should be setting
-	 * defaults.
-	add_mode_page(lu, "5:0:0");
-	 */
-	/* Caching Page */
-	add_mode_page(lu, "8:0:10:0:0:0:0:0:0:0:0:0:0");
-	/* Control page */
-	add_mode_page(lu, "0x0a:0:10:2:0:0:0:0:0:0:0:2:0");
-	/* Control Extensions mode page:  TCMOS:1 */
-	add_mode_page(lu, "0x0a:1:0x1c:0x04:0x00:0x00");
-	/* Power Condition */
-	add_mode_page(lu, "0x1a:0:10:8:0:0:0:0:0:0:0:0:0");
-	/* Informational Exceptions Control page */
-	add_mode_page(lu, "0x1c:0:10:8:0:0:0:0:0:0:0:0:0");
-	/* Timeout & Protect */
-	add_mode_page(lu, "0x1d:0:10:0:0:7:0:0:2:0:2:0:20");
-	/* MM capabilities */
-	add_mode_page(lu, "0x2a:0x00:0x3e:0x3f:0x37:0xf3:0xf3:0x29:"
-			  "0x23:0x10:0x8a:0x01:0x00:0x08:0x00:0x10:"
-			  "0x8a:0x00:0x00:0x10:0x8a:0x10:0x8a:0x00:"
-			  "0x01:0x00:0x00:0x00:0x00:0x10:0x8a:0x00:"
-			  "0x05:0x00:0x00:0x10:0x8a:0x00:0x00:0x0b:"
-			  "0x06:0x00:0x00:0x08:0x45:0x00:0x00:0x05:"
-			  "0x83:0x00:0x00:0x02:0xc2:0x00:0x00:0x00:"
-			  "0x00:0x00:0x00:0x00:0x00:0x00:0x00:0x00:"
-			  "0x00");
-	/* Write parameters */
-	add_mode_page(lu, "0x05:0:0x32:0x62:5:8:0x10:0:0:0:0:0:0:0:"
-			  "0x10:0:0x96:0:0:0:0:0:0:0:0:0:0:0:0:0:0:"
-			  "0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:"
-			  "0:0");
+	return spc_add_mode_pages(lu, mmc_mode_pages,
+				  ARRAY_SIZE(mmc_mode_pages));
 }
 
 /*

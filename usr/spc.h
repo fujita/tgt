@@ -41,7 +41,8 @@ extern void dump_cdb(struct scsi_cmd *cmd);
 extern int spc_mode_sense(int host_no, struct scsi_cmd *cmd);
 extern int spc_mode_sense_dev_spec(struct scsi_cmd *cmd, uint8_t dev_spec,
 				   const uint8_t *blk_desc);
-extern tgtadm_err add_mode_page(struct scsi_lu *lu, char *params);
+extern tgtadm_err spc_add_mode_pages(struct scsi_lu *lu, char *const *pages,
+				     int nr);
 extern int set_mode_page_changeable_mask(struct scsi_lu *lu, uint8_t pcode,
 					 uint8_t subpcode, uint8_t *mask);
 extern struct mode_pg *find_mode_page(struct scsi_lu *lu,

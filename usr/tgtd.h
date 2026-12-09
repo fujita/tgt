@@ -190,7 +190,13 @@ struct device_type_template {
 	 */
 	int lu_datasize;
 
-	void (*lu_init)(struct scsi_lu *lu);
+	/*
+	 * lu_init() sets up the defaults of the device type. When it
+	 * fails, it releases what it has allocated and returns an
+	 * error. lu_exit() is called only for a logical unit whose
+	 * lu_init() succeeded.
+	 */
+	tgtadm_err (*lu_init)(struct scsi_lu *lu);
 	void (*lu_exit)(struct scsi_lu *lu);
 	tgtadm_err (*lu_config)(struct scsi_lu *lu, char *args);
 	tgtadm_err (*lu_online)(struct scsi_lu *lu);

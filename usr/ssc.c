@@ -132,7 +132,29 @@ static int ssc_read_block_limit(int host_no, struct scsi_cmd *cmd)
 	return SAM_STAT_GOOD;
 }
 
-static void ssc_lu_init(struct scsi_lu *lu)
+static char *ssc_mode_pages[] = {
+	/* Vendor uniq - However most apps seem to call for mode page 0*/
+	"0:0:0",
+	/* Read-Write Error Recovery - Mandatory - SSC3 8.3.5 */
+	"1:0:10:0:8:0:0:0:0:8:0:0:0",
+	/* Disconnect page - Mandatory - SPC-4 */
+	"2:0:14:0x80:0x80:0:0xa:0:0:0:0:0:0:0:0:0:0",
+	/* Control page - Mandatory - SPC-4 */
+	"0x0a:0:10:2:0:0:0:0:0:0:0:2:0",
+	/* Control Extensions mode page:  TCMOS:1 */
+	"0x0a:1:0x1c:0x04:0x00:0x00",
+	/* Data Compression - Mandatory - SSC3 8.3.2 */
+	"15:0:14:0:0:0:0:0:0:0:0:0:0:0:0:0:0",
+	/* Device Configuration - Mandatory - SSC3 8.3.3 */
+	"16:0:14:0:0:0:128:128:0:0:0:0:0:0:0:0:0",
+	/* Informational Exceptions Control page - Mandatory - SSC3 8.3.6 */
+	"0x1c:0:10:8:0:0:0:0:0:0:0:0:0",
+	/* Medium Configuration - Mandatory - SSC3 8.3.7 */
+	"0x1d:0:0x1e:1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0"
+	":0:0:0:0:0:0:0:0:0:0:0:0:0",
+};
+
+static tgtadm_err ssc_lu_init(struct scsi_lu *lu)
 {
 	uint8_t *data;
 
@@ -156,25 +178,8 @@ static void ssc_lu_init(struct scsi_lu *lu)
 	/* Set default blk size */
 	put_unaligned_be24(0, data + 5);
 
-	/* Vendor uniq - However most apps seem to call for mode page 0*/
-	add_mode_page(lu, "0:0:0");
-	/* Read-Write Error Recovery - Mandatory - SSC3 8.3.5 */
-	add_mode_page(lu, "1:0:10:0:8:0:0:0:0:8:0:0:0");
-	/* Disconnect page - Mandatory - SPC-4 */
-	add_mode_page(lu, "2:0:14:0x80:0x80:0:0xa:0:0:0:0:0:0:0:0:0:0");
-	/* Control page - Mandatory - SPC-4 */
-	add_mode_page(lu, "0x0a:0:10:2:0:0:0:0:0:0:0:2:0");
-	/* Control Extensions mode page:  TCMOS:1 */
-	add_mode_page(lu, "0x0a:1:0x1c:0x04:0x00:0x00");
-	/* Data Compression - Mandatory - SSC3 8.3.2 */
-	add_mode_page(lu, "15:0:14:0:0:0:0:0:0:0:0:0:0:0:0:0:0");
-	/* Device Configuration - Mandatory - SSC3 8.3.3 */
-	add_mode_page(lu, "16:0:14:0:0:0:128:128:0:0:0:0:0:0:0:0:0");
-	/* Informational Exceptions Control page - Mandatory - SSC3 8.3.6 */
-	add_mode_page(lu, "0x1c:0:10:8:0:0:0:0:0:0:0:0:0");
-	/* Medium Configuration - Mandatory - SSC3 8.3.7 */
-	add_mode_page(lu, "0x1d:0:0x1e:1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0"
-				":0:0:0:0:0:0:0:0:0:0:0:0:0");
+	return spc_add_mode_pages(lu, ssc_mode_pages,
+				  ARRAY_SIZE(ssc_mode_pages));
 }
 
 static const uint8_t ssc_no_medium_ops[] = {
