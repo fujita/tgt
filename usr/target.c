@@ -419,50 +419,68 @@ static void update_lbppbe(struct scsi_lu *lu, int physical_blk_size)
 }
 
 /*
- * Change the medium of the logical unit: destroy the backing store of
- * the one it has, if any, and create one for path, unless path is
- * NULL. This is the only place that creates and destroys the backing
- * store. The caller makes sure that the logical unit has no command in
- * progress.
+ * Unload the medium of the logical unit, if it has one, and destroy its
+ * backing store. The caller makes sure that the logical unit has no
+ * command in progress.
  */
-static tgtadm_err lu_medium_set(struct scsi_lu *lu, char *path)
+static void lu_medium_unload(struct scsi_lu *lu)
+{
+	struct bs_data *bsd = lu->bs_data;
+
+	if (!bsd)
+		return;
+
+	lu->bs_data = NULL;
+	lu->size = 0;
+	if (lu->bst->bs_destroy)
+		lu->bst->bs_destroy(lu, bsd->priv);
+	free(bsd->path);
+	free(bsd);
+}
+
+/*
+ * Create a backing store for path, which can be NULL, and make it the
+ * medium of the logical unit. The old medium, if any, is unloaded only
+ * after the new one is created, so on failure the logical unit keeps
+ * it. Together with lu_medium_unload(), this is the only place that
+ * creates and destroys the backing store. The caller makes sure that
+ * the logical unit has no command in progress.
+ */
+static tgtadm_err lu_medium_load(struct scsi_lu *lu, char *path)
 {
 	struct bs_open_info oinfo = {
 		.size = 0,
 		.writable = true,
 		.physical_blk_size = 0,
 	};
-	char *copy = NULL;
+	struct bs_data *bsd;
 	tgtadm_err adm_err;
 
+	bsd = zalloc(sizeof(*bsd) + lu->bst->bs_datasize);
+	if (!bsd)
+		return TGTADM_NOMEM;
+
 	if (path) {
-		copy = strdup(path);
-		if (!copy)
+		bsd->path = strdup(path);
+		if (!bsd->path) {
+			free(bsd);
 			return TGTADM_NOMEM;
+		}
 	}
-
-	if (lu->path) {
-		if (lu->bst->bs_destroy)
-			lu->bst->bs_destroy(lu, bs_priv(lu));
-		free(lu->path);
-		lu->path = NULL;
-		lu->size = 0;
-	}
-
-	if (!path)
-		return TGTADM_SUCCESS;
 
 	if (lu->bst->bs_create) {
-		memset(bs_priv(lu), 0, lu->bst->bs_datasize);
-		adm_err = lu->bst->bs_create(lu, bs_priv(lu), path,
-					     lu->bsopts, &oinfo);
+		adm_err = lu->bst->bs_create(lu, bsd->priv, path, lu->bsopts,
+					     &oinfo);
 		if (adm_err) {
-			free(copy);
+			free(bsd->path);
+			free(bsd);
 			return adm_err;
 		}
 	}
 
-	lu->path = copy;
+	lu_medium_unload(lu);
+
+	lu->bs_data = bsd;
 	lu->size = oinfo.size;
 	lu->backing_writable = oinfo.writable;
 	if (!lu->attrs.no_auto_lbppbe)
@@ -475,7 +493,7 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 {
 	tgtadm_err adm_err;
 
-	if (lu->path) {
+	if (lu->bs_data) {
 		if (lu->attrs.online)
 			return TGTADM_INVALID_REQUEST;
 
@@ -487,7 +505,7 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 			return adm_err;
 	}
 
-	adm_err = lu_medium_set(lu, path);
+	adm_err = lu_medium_load(lu, path);
 	if (adm_err)
 		return adm_err;
 
@@ -664,9 +682,7 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	}
 
 	/* See the comment above struct scsi_lu for the layout. */
-	lu = zalloc(sizeof(*lu) +
-		    ALIGN(t->lu_datasize, __alignof__(struct scsi_lu)) +
-		    bst->bs_datasize);
+	lu = zalloc(sizeof(*lu) + t->lu_datasize);
 	if (!lu) {
 		adm_err = TGTADM_NOMEM;
 		goto out;
@@ -718,6 +734,13 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 
 	if (backing && path) {
 		adm_err = tgt_device_path_update(target, lu, path);
+		if (adm_err)
+			goto fail;
+	}
+
+	/* LUN 0 is not removable, so it has a medium without a path. */
+	if (!backing) {
+		adm_err = lu_medium_load(lu, NULL);
 		if (adm_err)
 			goto fail;
 	}
@@ -801,7 +824,7 @@ tgtadm_err tgt_device_destroy(int tid, uint64_t lun, int force)
 	if (lu->dev_type_template.lu_exit)
 		lu->dev_type_template.lu_exit(lu);
 
-	lu_medium_set(lu, NULL);
+	lu_medium_unload(lu);
 	free(lu->bsopts);
 
 	list_for_each_entry(itn, &target->it_nexus_list, nexus_siblings) {
@@ -903,14 +926,14 @@ tgtadm_err dtd_load_unload(int tid, uint64_t lun, int load, char *file)
 	if (lu_cmd_active(lu))
 		return TGTADM_LUN_ACTIVE;
 
-	lu_medium_set(lu, NULL);
+	lu_medium_unload(lu);
 
 	adm_err = lu->dev_type_template.lu_offline(lu);
 	if (adm_err)
 		return adm_err;
 
 	if (load) {
-		adm_err = lu_medium_set(lu, file);
+		adm_err = lu_medium_load(lu, file);
 		if (adm_err)
 			return adm_err;
 		adm_err = lu->dev_type_template.lu_online(lu);
@@ -2083,7 +2106,8 @@ tgtadm_err tgt_target_show_all(struct concat_buf *b)
 				lu->bst ?
 					(lu->bst->bs_name ? : "Unknown") :
 					"None",
-				lu->path ? : "None",
+				lu->bs_data && lu->bs_data->path ?
+				lu->bs_data->path : "None",
 					open_flags_to_str(strflags,
 							  lu->bsoflags));
 

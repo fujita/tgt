@@ -3,6 +3,7 @@
 
 #include <limits.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "log.h"
 #include "scsi_cmnd.h"
@@ -242,7 +243,8 @@ struct backingstore_template {
 	 *
 	 * priv is the private data of the backing store, bs_datasize
 	 * bytes, filled with zeros before bs_create(). Both functions use
-	 * priv, not bs_priv(lu). bsopts is the --bsopts string given
+	 * priv, not bs_priv(lu): bs_create() runs before the new medium
+	 * replaces the old one, and bs_destroy() after it is removed. bsopts is the --bsopts string given
 	 * when the logical unit was created, or NULL. path and bsopts
 	 * belong to the caller; copy them to keep them.
 	 *
@@ -289,51 +291,56 @@ struct registration {
 };
 
 /*
- * tgt_device_create() allocates a logical unit, the private data of its
- * device type and the private data of its backing store in one block:
+ * The backing store of one medium. The core allocates it when the
+ * medium is loaded and frees it when the medium is unloaded; see
+ * lu_medium_load() and lu_medium_unload().
+ */
+struct bs_data {
+	/* The path given to bs_create(), or NULL if none was given. */
+	char *path;
+	/*
+	 * The private data of the backing store, bs_datasize bytes:
+	 *
+	 *   rdwr, mmc, smc  struct bs_rdwr_info (struct bs_thread_info,
+	 *                   then the fd and the size of the open file)
+	 *   ssc             struct bs_ssc_info (struct bs_thread_info,
+	 *                   then the fd of the open file and struct
+	 *                   ssc_info)
+	 *   rbd             struct bs_thread_info, then struct active_rbd
+	 *   glfs            struct bs_thread_info, then struct active_glfs
+	 *   sheepdog        struct bs_thread_info, then
+	 *                   struct sheepdog_access_info
+	 *   aio             struct bs_aio_info
+	 *   sg              struct bs_sg_info (the fd of the open device)
+	 *   null, scc       none
+	 *
+	 * A backing store that uses worker threads puts struct
+	 * bs_thread_info first, because bs_thread_cmd_submit() finds it
+	 * with BS_THREAD_I().
+	 */
+	_Alignas(max_align_t) char priv[];
+};
+
+/*
+ * tgt_device_create() allocates a logical unit and the private data of
+ * its device type in one block. The private data of the device type
+ * starts at lu + 1, a multiple of the alignment of struct scsi_lu, so
+ * it is aligned for any type that struct scsi_lu itself contains
+ * (pointers and uint64_t). It is struct mmc_info for mmc and struct
+ * smc_info for smc. Other device types have none.
  *
- *  lu ----------> +------------------------------------+
- *                 | struct scsi_lu                     |
- *  dtype_priv --> +------------------------------------+ lu + 1
- *                 | private data of the device type    |
- *                 | (dev_type_template.lu_datasize)    |
- *                 +------------------------------------+
- *                 | padding                            |
- *  bs_priv -----> +------------------------------------+
- *                 | private data of the backing store  |
- *                 | (bst->bs_datasize)                 |
- *                 +------------------------------------+
- *
- * Both private data areas start at a multiple of the alignment of
- * struct scsi_lu, so they are aligned for any type that struct scsi_lu
- * itself contains (pointers and uint64_t).
- *
- * The private data of the device type is struct mmc_info for mmc and
- * struct smc_info for smc. Other device types have none.
- *
- * The private data of the backing store is:
- *
- *   rdwr, mmc, smc  struct bs_rdwr_info (struct bs_thread_info, then
- *                   the fd and the size of the open file)
- *   ssc             struct bs_ssc_info (struct bs_thread_info, then
- *                   the fd of the open file and struct ssc_info)
- *   rbd             struct bs_thread_info, then struct active_rbd
- *   glfs            struct bs_thread_info, then struct active_glfs
- *   sheepdog        struct bs_thread_info, then
- *                   struct sheepdog_access_info
- *   aio             struct bs_aio_info
- *   sg              struct bs_sg_info (the fd of the open device)
- *   null, scc       none
- *
- * A backing store that uses worker threads puts struct bs_thread_info
- * first, because bs_thread_cmd_submit() finds it with BS_THREAD_I().
- *
- * All of it is freed with the logical unit.
+ * The backing store is allocated separately for each medium; see
+ * struct bs_data.
  */
 struct scsi_lu {
 	uint64_t size;
 	uint64_t lun;
-	char *path;
+	/*
+	 * The backing store of the medium, or NULL if the logical unit
+	 * has no medium. A logical unit that is not removable always has
+	 * one.
+	 */
+	struct bs_data *bs_data;
 	/*
 	 * The --bsopts string, given to bs_create() for each medium. It
 	 * is not shown, because it can hold a key (rbd).
@@ -384,12 +391,10 @@ static inline void *dtype_priv(struct scsi_lu *lu)
 	return lu + 1;
 }
 
-/* The private data of the backing store of a logical unit. */
+/* The private data of the backing store of the medium. */
 static inline void *bs_priv(struct scsi_lu *lu)
 {
-	return (char *)(lu + 1) +
-		ALIGN(lu->dev_type_template.lu_datasize,
-		      __alignof__(struct scsi_lu));
+	return lu->bs_data->priv;
 }
 
 /*

@@ -124,7 +124,7 @@ static int resp_rewind(struct scsi_lu *lu)
 
 	fd = bs_ssc_fd(lu);
 
-	dprintf("*** Backing store fd: %s %d ***\n", lu->path, fd);
+	dprintf("*** Backing store fd: %d ***\n", fd);
 
 	rd = ssc_read_blkhdr(fd, h, 0);
 	if (rd) {

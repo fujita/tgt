@@ -419,7 +419,7 @@ sense:
  */
 static tgtadm_err spc_lu_load(struct scsi_lu *lu)
 {
-	if (lu->attrs.removable && !lu->path)
+	if (lu->attrs.removable && !lu->bs_data)
 		return TGTADM_SUCCESS;
 
 	return spc_lu_online(lu);
@@ -2062,7 +2062,7 @@ tgtadm_err lu_config(struct scsi_lu *lu, char *params, match_fn_t *fn)
 			 * The medium of a non-removable LU cannot be taken
 			 * out, so it must have one.
 			 */
-			if (!atoi(buf) && attrs->removable && !lu->path) {
+			if (!atoi(buf) && attrs->removable && !lu->bs_data) {
 				eprintf("the LU has no medium\n");
 				adm_err = TGTADM_INVALID_REQUEST;
 				break;

@@ -853,6 +853,34 @@ class DiskTest(TgtTestCase):
         self.assertIn("Backing store path: " + new,
                       self.tgtd.tgtadm("--op", "show", "--mode", "target"))
 
+    def test_path_failure_keeps_medium(self):
+        """When path= cannot open the new file, the LU keeps the old
+        one."""
+        tid = 15
+        target = "iqn.2026-12.org.tgt.test:disk-path-fail"
+        self.tgtd.new_target(tid, target)
+        self.addCleanup(self.delete_target, tid)
+        img = self.tgtd.path("disk15-1.img")
+        make_image(img, BLOCKS * BLOCK, lba_pattern)
+        self.tgtd.new_lun(tid, 1, img)
+
+        def update(params):
+            self.tgtd.tgtadm("--op", "update", "--mode", "logicalunit",
+                             "--tid", tid, "--lun", 1, "--params", params)
+
+        update("removable=1")
+        update("online=0")
+        with self.assertRaises(RuntimeError):
+            update("path=" + self.tgtd.path("no-such-file.img"))
+        self.assertIn("Backing store path: " + img,
+                      self.tgtd.tgtadm("--op", "show", "--mode", "target"))
+        update("online=1")
+        s = self.session(target)
+        s.command(tur(), lun=1)
+        res = s.command(read10(3, 2), lun=1, read_len=2 * BLOCK)
+        self.assertGood(res)
+        self.assertEqual(res.data, blocks_of(3, 2))
+
     def test_removable_off_needs_medium(self):
         """removable=0 fails while the LU has no medium."""
         tid = 13

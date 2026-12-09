@@ -856,7 +856,7 @@ static void test_close_with_active_cmd(void)
 	CHECK(!unit_lu_update(17, LUN, "online=0"));
 	lu->cmd_queue.active_cmd++;
 	CHECK_EQ(unit_lu_update(17, LUN, params), TGTADM_LUN_ACTIVE);
-	CHECK(lu->path != NULL);
+	CHECK(lu->bs_data != NULL);
 	lu->cmd_queue.active_cmd--;
 	CHECK(!unit_lu_update(17, LUN, params));
 
@@ -864,11 +864,11 @@ static void test_close_with_active_cmd(void)
 	lu->cmd_queue.active_cmd++;
 	CHECK_EQ(dtd_check_removable(17, LUN), TGTADM_LUN_ACTIVE);
 	CHECK_EQ(dtd_load_unload(17, LUN, 0, NULL), TGTADM_LUN_ACTIVE);
-	CHECK(lu->path != NULL);
+	CHECK(lu->bs_data != NULL);
 	lu->cmd_queue.active_cmd--;
 	CHECK(!dtd_check_removable(17, LUN));
 	CHECK(!dtd_load_unload(17, LUN, 0, NULL));
-	CHECK(lu->path == NULL);
+	CHECK(lu->bs_data == NULL);
 }
 
 static void test_unmap(void)
