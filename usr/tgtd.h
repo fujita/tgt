@@ -252,6 +252,9 @@ struct backingstore_template {
 	 * When bs_open() fails, it releases what it has acquired and
 	 * returns nonzero. The caller ignores *oinfo then.
 	 *
+	 * All four are optional. Without bs_open(), nothing is opened and
+	 * *oinfo keeps the defaults.
+	 *
 	 * priv is the private data of the backing store, bs_datasize
 	 * bytes. These four functions use priv, not bs_priv(lu).
 	 */
@@ -322,7 +325,7 @@ struct registration {
  *                   struct sheepdog_access_info
  *   aio             struct bs_aio_info
  *   sg              struct bs_sg_info (the fd of the open device)
- *   null            none
+ *   null, scc       none
  *
  * A backing store that uses worker threads puts struct bs_thread_info
  * first, because bs_thread_cmd_submit() finds it with BS_THREAD_I().

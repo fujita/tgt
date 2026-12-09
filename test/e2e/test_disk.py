@@ -810,14 +810,21 @@ class DiskTest(TgtTestCase):
                              "thin_provisioning=1")
 
     def test_bstype_of_other_device_type(self):
-        # These backing stores are only for cd, changer and tape.
+        # These backing stores are only for cd, changer, tape and the
+        # controller.
         self.tgtd.new_target(8, "iqn.2026-12.org.tgt.test:disk-bstype")
         self.addCleanup(self.delete_target, 8)
         img = self.tgtd.path("disk1.img")
-        for lun, bstype in enumerate(("mmc", "smc", "ssc"), 1):
+        for lun, bstype in enumerate(("mmc", "smc", "ssc", "scc"), 1):
             with self.subTest(bstype=bstype):
                 with self.assertRaises(RuntimeError):
                     self.tgtd.new_lun(8, lun, img, "--bstype", bstype)
+        # LUN 0, the controller, uses its own backing store.
+        out = self.tgtd.tgtadm("--op", "show", "--mode", "target")
+        lun0 = out.split("Target 8: ", 1)[1].split("LUN: 0\n", 1)[1] \
+            .split("LUN: ", 1)[0]
+        self.assertIn("Backing store type: scc\n", lun0)
+        self.assertIn("Size: 0 MB,", lun0)
 
     def test_path_needs_removable(self):
         """path= changes the medium, so a non-removable LU refuses it."""

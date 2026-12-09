@@ -44,15 +44,10 @@ static int bs_null_open(struct scsi_lu *lu, void *priv, char *path,
 	return 0;
 }
 
-static void bs_null_close(struct scsi_lu *lu, void *priv)
-{
-}
-
 static struct backingstore_template null_bst = {
 	.bs_name		= "null",
 	.bs_datasize		= 0,
 	.bs_open		= bs_null_open,
-	.bs_close		= bs_null_close,
 	.bs_cmd_submit		= bs_null_cmd_submit,
 };
 

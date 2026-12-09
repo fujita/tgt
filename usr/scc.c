@@ -49,12 +49,23 @@ static void scc_lu_init(struct scsi_lu *lu)
 	lu->dev_type_template.lu_online(lu);
 }
 
+/*
+ * The backing store of the controller. A controller has no medium, so
+ * it has no bs_open() or bs_close(), and the size stays 0. No command
+ * of the controller goes to the backing store, so it has no
+ * bs_cmd_submit either.
+ */
+static struct backingstore_template scc_bst = {
+	.bs_name	= "scc",
+};
+
 static const uint8_t scc_no_medium_ops[] = {
 	SPC_NO_MEDIUM_OPS,
 };
 
 static struct device_type_template scc_template = {
 	.type		= TYPE_RAID,
+	.bs_name	= "scc",
 	.lu_init	= scc_lu_init,
 	.lu_config	= spc_lu_config,
 	.lu_online	= spc_lu_online,
@@ -169,5 +180,6 @@ static struct device_type_template scc_template = {
 
 __attribute__((constructor)) static void scc_init(void)
 {
+	register_backingstore_template(&scc_bst);
 	device_type_register(&scc_template);
 }

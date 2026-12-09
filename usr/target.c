@@ -418,6 +418,13 @@ static void update_lbppbe(struct scsi_lu *lu, int physical_blk_size)
 	}
 }
 
+/* Close what lu_backing_open() opened. */
+static void lu_backing_close(struct scsi_lu *lu)
+{
+	if (lu->bst->bs_close)
+		lu->bst->bs_close(lu, bs_priv(lu));
+}
+
 /* Open path with the backing store and apply what it reports. */
 static int lu_backing_open(struct scsi_lu *lu, char *path)
 {
@@ -427,7 +434,8 @@ static int lu_backing_open(struct scsi_lu *lu, char *path)
 		.physical_blk_size = 0,
 	};
 
-	if (lu->bst->bs_open(lu, bs_priv(lu), path, &oinfo))
+	if (lu->bst->bs_open &&
+	    lu->bst->bs_open(lu, bs_priv(lu), path, &oinfo))
 		return -1;
 
 	lu->size = oinfo.size;
@@ -453,7 +461,7 @@ tgtadm_err tgt_device_path_update(struct target *target, struct scsi_lu *lu,
 		if (ret)
 			return ret;
 
-		lu->bst->bs_close(lu, bs_priv(lu));
+		lu_backing_close(lu);
 		free(lu->path);
 		lu->size = 0;
 		lu->path = NULL;
@@ -570,17 +578,14 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	}
 
 	bst = target->bst;
-	if (backing) {
-		if (bstype) {
-			bst = get_backingstore_template(bstype);
-			if (!bst) {
-				eprintf("failed to find bstype, %s\n", bstype);
-				adm_err = TGTADM_INVALID_REQUEST;
-				goto out;
-			}
+	if (bstype) {
+		bst = get_backingstore_template(bstype);
+		if (!bst) {
+			eprintf("failed to find bstype, %s\n", bstype);
+			adm_err = TGTADM_INVALID_REQUEST;
+			goto out;
 		}
-	} else
-		bst = get_backingstore_template("null");
+	}
 
 	t = device_type_lookup(dev_type);
 	if (!t) {
@@ -792,7 +797,7 @@ tgtadm_err tgt_device_destroy(int tid, uint64_t lun, int force)
 
 	if (lu->path) {
 		free(lu->path);
-		lu->bst->bs_close(lu, bs_priv(lu));
+		lu_backing_close(lu);
 	}
 
 	if (lu->bst->bs_exit)
@@ -898,7 +903,7 @@ tgtadm_err dtd_load_unload(int tid, uint64_t lun, int load, char *file)
 		return TGTADM_LUN_ACTIVE;
 
 	if (lu->path) {
-		lu->bst->bs_close(lu, bs_priv(lu));
+		lu_backing_close(lu);
 		free(lu->path);
 		lu->path = NULL;
 	}
