@@ -200,6 +200,13 @@ struct device_type_template {
 	 * itself does not allow. NULL allows none.
 	 */
 	bool (*reservation_allows)(struct scsi_cmd *cmd);
+	/*
+	 * The commands that a removable logical unit processes without
+	 * a medium. scsi_cmd_perform() reports NOT READY for the others.
+	 * The list starts with SPC_NO_MEDIUM_OPS.
+	 */
+	const uint8_t *no_medium_ops;
+	int nr_no_medium_ops;
 
 	struct device_type_operations ops[NR_SCSI_OPCODES];
 

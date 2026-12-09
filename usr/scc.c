@@ -49,6 +49,10 @@ static void scc_lu_init(struct scsi_lu *lu)
 	lu->dev_type_template.lu_online(lu);
 }
 
+static const uint8_t scc_no_medium_ops[] = {
+	SPC_NO_MEDIUM_OPS,
+};
+
 static struct device_type_template scc_template = {
 	.type		= TYPE_RAID,
 	.lu_init	= scc_lu_init,
@@ -56,6 +60,8 @@ static struct device_type_template scc_template = {
 	.lu_online	= spc_lu_online,
 	.lu_offline	= spc_lu_offline,
 	.lu_exit	= spc_lu_exit,
+	.no_medium_ops	= scc_no_medium_ops,
+	.nr_no_medium_ops = ARRAY_SIZE(scc_no_medium_ops),
 	.ops		= {
 		{spc_test_unit,},
 		{spc_illegal_op,},

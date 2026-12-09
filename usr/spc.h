@@ -1,6 +1,24 @@
 #ifndef __SPC_H
 #define __SPC_H
 
+/*
+ * The SPC commands that a removable LU processes without a medium.
+ * SPC-4 has no such list. These are the SPC commands of MMC-5
+ * table 6, "Commands that should not report the Not Ready
+ * Condition", and PERSISTENT RESERVE IN/OUT and MAINTENANCE IN,
+ * which do not access the medium. START STOP UNIT is in MMC-5 table
+ * 5, but it loads the medium, so it must be processed without one.
+ * Each device type starts its no_medium_ops list with these.
+ */
+#define SPC_NO_MEDIUM_OPS						\
+	REQUEST_SENSE, INQUIRY, MODE_SELECT, MODE_SELECT_10,		\
+	MODE_SENSE, MODE_SENSE_10, RESERVE, RELEASE,			\
+	RESERVE_10, RELEASE_10, START_STOP, SEND_DIAGNOSTIC,		\
+	RECEIVE_DIAGNOSTIC, ALLOW_MEDIUM_REMOVAL, LOG_SELECT,		\
+	LOG_SENSE, READ_BUFFER, WRITE_BUFFER,				\
+	PERSISTENT_RESERVE_IN, PERSISTENT_RESERVE_OUT,			\
+	REPORT_LUNS, MAINT_PROTOCOL_IN
+
 extern struct service_action maint_in_service_actions[],
 	persistent_reserve_in_actions[], persistent_reserve_out_actions[];
 

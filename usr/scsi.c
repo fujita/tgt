@@ -529,6 +529,17 @@ static bool spc2_reservation_allows(struct scsi_cmd *cmd)
 	}
 }
 
+static bool lu_needs_medium(struct scsi_cmd *cmd)
+{
+	struct device_type_template *t = &cmd->dev->dev_type_template;
+	int i;
+
+	for (i = 0; i < t->nr_no_medium_ops; i++)
+		if (t->no_medium_ops[i] == cmd->scb[0])
+			return false;
+	return true;
+}
+
 int scsi_cmd_perform(int host_no, struct scsi_cmd *cmd)
 {
 	int ret;
@@ -611,6 +622,17 @@ int scsi_cmd_perform(int host_no, struct scsi_cmd *cmd)
 
 	if (!is_bs_support_opcode(cmd->dev->bst, op)) {
 		sense_data_build(cmd, ILLEGAL_REQUEST, ASC_INVALID_OP_CODE);
+		return SAM_STAT_CHECK_CONDITION;
+	}
+
+	/*
+	 * A removable LU without a medium. SAM-4 5.3.3 puts this CHECK
+	 * CONDITION after RESERVATION CONFLICT.
+	 */
+	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online &&
+	    lu_needs_medium(cmd)) {
+		scsi_set_in_resid_by_actual(cmd, 0);
+		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
 		return SAM_STAT_CHECK_CONDITION;
 	}
 

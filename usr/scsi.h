@@ -33,6 +33,7 @@
 #define SEND_DIAGNOSTIC       0x1d
 #define ALLOW_MEDIUM_REMOVAL  0x1e
 
+#define READ_FORMAT_CAPACITIES 0x23
 #define SET_WINDOW            0x24
 #define READ_CAPACITY         0x25
 #define READ_10               0x28
@@ -64,6 +65,7 @@
 #define UNMAP		      0x42
 #define READ_TOC              0x43
 #define GET_CONFIGURATION     0x46
+#define GET_EVENT_STATUS_NOTIFICATION 0x4a
 #define LOG_SELECT            0x4c
 #define LOG_SENSE             0x4d
 #define READ_DISK_INFO        0x51
@@ -74,6 +76,7 @@
 #define MODE_SENSE_10         0x5a
 #define CLOSE_TRACK           0x5b
 #define READ_BUFFER_CAP       0x5c
+#define SEND_CUE_SHEET        0x5d
 #define PERSISTENT_RESERVE_IN 0x5e
 #define PERSISTENT_RESERVE_OUT 0x5f
 #define VARLEN_CDB            0x7f
@@ -106,6 +109,7 @@
 #define SEND_VOLUME_TAG       0xb6
 #define SET_STREAMING         0xb6
 #define SET_CD_SPEED          0xbb
+#define MECHANISM_STATUS      0xbd
 #define WRITE_LONG_2          0xea
 
 /* Service actions for opcode 0xa3 */

@@ -42,11 +42,6 @@ NM = cmdtable.NO_MEDIUM
 
 # The columns are the states in ChangerCommandsTest.STATES.
 #
-# BUG: "offline" reports not ready to TEST UNIT READY only. The other
-# commands still work, and MOVE MEDIUM still loads the drive. tgtadm(8)
-# says: "All other device types will fail all I/O with a sense code of
-# Not Ready."
-#
 # BUG: MOVE MEDIUM to or from an element address that is not assigned
 # reports INVALID FIELD IN CDB. SMC-2 6.7: "If the address specified has
 # not been assigned to a specific element of the media changer, the
@@ -61,35 +56,32 @@ EXPECTED = {
         (GOOD, NM, GOOD),
     "REQUEST SENSE":
         (GOOD, GOOD, GOOD),
-    # BUG: "offline"
     "INITIALIZE ELEMENT STATUS":
-        (GOOD, GOOD, GOOD),
+        (GOOD, NM, GOOD),
     "INQUIRY":
         (GOOD, GOOD, GOOD),
     "MODE SENSE(6)":
         (GOOD, GOOD, GOOD),
-    # BUG: "offline"
     "INITIALIZE ELEMENT STATUS WITH RANGE":
-        (GOOD, GOOD, GOOD),
+        (GOOD, NM, GOOD),
     "MODE SENSE(10)":
         (GOOD, GOOD, GOOD),
     "REPORT LUNS":
         (GOOD, GOOD, GOOD),
     "REPORT SUPPORTED OPERATION CODES":
         (GOOD, GOOD, GOOD),
-    # BUG: "offline", "no elements"
+    # BUG: "no elements"
     "MOVE MEDIUM slot to drive":
-        (GOOD, GOOD, "5/24/00"),
+        (GOOD, NM, "5/24/00"),
     # BUG: "no elements"
     "MOVE MEDIUM drive to slot":
-        ("5/3b/0e", "5/3b/0e", "5/24/00"),
+        ("5/3b/0e", NM, "5/24/00"),
     # The smc opcode table sends 0xaf to spc_test_unit(), but the backing
     # store rejects the opcode first.
     "VERIFY(12)":
         ("5/20/00", "5/20/00", "5/20/00"),
-    # BUG: "offline"
     "READ ELEMENT STATUS":
-        (GOOD, GOOD, GOOD),
+        (GOOD, NM, GOOD),
 }
 
 

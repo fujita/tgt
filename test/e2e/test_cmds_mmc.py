@@ -67,16 +67,15 @@ NM = cmdtable.NO_MEDIUM
 
 # The columns are the states in MmcCommandsTest.STATES.
 #
-# BUG: in "offline", "ejected", "no disc" and "unloaded" no disc is
-# mounted, but some commands still work. MMC-5 4.1.8: "A not ready
-# condition shall occur only for one or more of the following reasons:
-# a) There is no medium mounted." Table 5 lists the commands that
-# should report the not ready condition. READ and WRITE also go to the
-# backing store in these states; in "unloaded" it has no file open and
-# READ fails with MEDIUM ERROR. GET CONFIGURATION also reports the
-# profile of the disc, though MMC-5 5.1 says "If a device is not ready
-# (i.e., NOT READY response to a TEST UNIT READY command), no Profile
-# shall be current." The table does not show it.
+# MMC-5 4.1.8: "A not ready condition shall occur only for one or more
+# of the following reasons: a) There is no medium mounted." In
+# "offline", "ejected", "no disc" and "unloaded" no disc is mounted, and
+# the commands in Table 5 report the not ready condition.
+#
+# BUG: GET CONFIGURATION reports the profile of the disc without a
+# disc, though MMC-5 5.1 says "If a device is not ready (i.e., NOT READY
+# response to a TEST UNIT READY command), no Profile shall be current."
+# The table does not show it.
 #
 # BUG: READ BUFFER CAPACITY reports NOT READY without a disc, but MMC-5
 # Table 6 lists it in "Commands that should not report the Not Ready
@@ -104,30 +103,24 @@ EXPECTED = {
         (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
     "PREVENT ALLOW MEDIUM REMOVAL":
         (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
-    # BUG: "offline", "ejected", "unloaded"
     "READ CAPACITY":
-        (GOOD, GOOD, GOOD, GOOD, NM, GOOD),
-    # BUG: "offline", "ejected", "unloaded"
+        (GOOD, GOOD, NM, NM, NM, NM),
     "READ(10)":
-        (GOOD, "5/21/00", GOOD, GOOD, NM, "3/11/00"),
-    # BUG: "offline", "ejected", "unloaded"
+        (GOOD, "5/21/00", NM, NM, NM, NM),
     "WRITE(10)":
-        ("5/30/05", GOOD, "5/30/05", "5/30/05", NM, "5/30/05"),
+        ("5/30/05", GOOD, NM, NM, NM, NM),
     "VERIFY(10)":
         (GOOD, GOOD, NM, NM, NM, NM),
-    # BUG: "offline", "ejected", "unloaded"
     "SYNCHRONIZE CACHE":
-        (GOOD, GOOD, GOOD, GOOD, NM, GOOD),
+        (GOOD, GOOD, NM, NM, NM, NM),
     "READ TOC/PMA/ATIP":
         (GOOD, GOOD, NM, NM, NM, NM),
     "GET CONFIGURATION":
         (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
-    # BUG: "offline", "ejected", "unloaded"
     "READ DISC INFORMATION":
-        (GOOD, GOOD, GOOD, GOOD, NM, GOOD),
-    # BUG: "offline", "ejected", "unloaded"
+        (GOOD, GOOD, NM, NM, NM, NM),
     "READ TRACK INFORMATION":
-        (GOOD, GOOD, GOOD, GOOD, NM, GOOD),
+        (GOOD, GOOD, NM, NM, NM, NM),
     # BUG: not in the opcode list of the backing store
     "RESERVE TRACK":
         ("5/20/00", "5/20/00", "5/20/00", "5/20/00", "5/20/00", "5/20/00"),
@@ -135,20 +128,17 @@ EXPECTED = {
         (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
     "MODE SENSE(10)":
         (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
-    # BUG: "offline", "ejected", "no disc", "unloaded"
     "CLOSE TRACK/SESSION":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, NM, NM, NM, NM),
     # BUG: "no disc" (Table 6)
     "READ BUFFER CAPACITY":
         ("5/30/02", GOOD, "5/30/02", "5/30/02", NM, "5/30/02"),
     "REPORT LUNS":
         (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
-    # BUG: "offline", "ejected", "unloaded"
     "READ(12)":
-        (GOOD, "5/21/00", GOOD, GOOD, NM, "3/11/00"),
-    # BUG: "offline", "ejected", "unloaded"
+        (GOOD, "5/21/00", NM, NM, NM, NM),
     "WRITE(12)":
-        ("5/30/05", GOOD, "5/30/05", "5/30/05", NM, "5/30/05"),
+        ("5/30/05", GOOD, NM, NM, NM, NM),
     "GET PERFORMANCE":
         (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
     # BUG: NOT READY for a field in the CDB
@@ -156,12 +146,10 @@ EXPECTED = {
         ("2/24/00", "2/24/00", "2/24/00", "2/24/00", "2/24/00", "2/24/00"),
     "GET PERFORMANCE write speed":
         (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
-    # BUG: "offline", "ejected", "unloaded"
     "READ DISC STRUCTURE":
-        (GOOD, GOOD, GOOD, GOOD, NM, GOOD),
-    # BUG: "offline", "ejected", "no disc", "unloaded"
+        (GOOD, GOOD, NM, NM, NM, NM),
     "SET STREAMING":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, NM, NM, NM, NM),
     "SET CD SPEED":
         (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
 }

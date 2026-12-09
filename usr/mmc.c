@@ -63,12 +63,6 @@ static int mmc_rw(int host_no, struct scsi_cmd *cmd)
 	uint64_t end_offset;
 	uint64_t offset, length;
 
-	if (mmc->current_profile == PROFILE_NO_PROFILE) {
-		scsi_set_in_resid_by_actual(cmd, 0);
-		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
-		return SAM_STAT_CHECK_CONDITION;
-	}
-
 	switch (mmc->current_profile) {
 	case PROFILE_DVD_ROM:
 		switch (cmd->scb[0]) {
@@ -2268,6 +2262,18 @@ static tgtadm_err mmc_lu_online(struct scsi_lu *lu)
 	return spc_lu_online(lu);
 }
 
+/*
+ * MMC-5 table 6, "Commands that should not report the Not Ready
+ * Condition". MAINTENANCE IN in SPC_NO_MEDIUM_OPS has the opcode of
+ * SEND KEY (A3h), which table 5 lists. tgt does not support SEND KEY.
+ */
+static const uint8_t mmc_no_medium_ops[] = {
+	SPC_NO_MEDIUM_OPS,
+	GET_CONFIGURATION, GET_EVENT_STATUS_NOTIFICATION, GET_PERFORMACE,
+	LOCK_UNLOCK_CACHE, MECHANISM_STATUS, READ_BUFFER_CAP,
+	READ_FORMAT_CAPACITIES, SEND_CUE_SHEET, SET_CD_SPEED,
+};
+
 static struct device_type_template mmc_template = {
 	.type		= TYPE_MMC,
 	.bs_name	= "mmc",
@@ -2277,6 +2283,8 @@ static struct device_type_template mmc_template = {
 	.lu_online	= mmc_lu_online,
 	.lu_offline	= spc_lu_offline,
 	.lu_exit	= spc_lu_exit,
+	.no_medium_ops	= mmc_no_medium_ops,
+	.nr_no_medium_ops = ARRAY_SIZE(mmc_no_medium_ops),
 	.ops		= {
 		{spc_test_unit,},
 		{spc_illegal_op,},

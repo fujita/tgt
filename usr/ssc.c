@@ -75,12 +75,6 @@ static int ssc_rw(int host_no, struct scsi_cmd *cmd)
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_LUN_NOT_SUPPORTED;
 
-	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
-		key = NOT_READY;
-		asc = ASC_MEDIUM_NOT_PRESENT;
-		goto sense;
-	}
-
 	if (lu_readonly(cmd->dev)) {
 		switch (cmd->scb[0]) {
 		case ERASE:
@@ -183,6 +177,11 @@ static void ssc_lu_init(struct scsi_lu *lu)
 				":0:0:0:0:0:0:0:0:0:0:0:0:0");
 }
 
+static const uint8_t ssc_no_medium_ops[] = {
+	SPC_NO_MEDIUM_OPS,
+	READ_BLOCK_LIMITS,
+};
+
 static struct device_type_template ssc_template = {
 	.type		= TYPE_TAPE,
 	.bs_name	= "ssc",
@@ -191,6 +190,8 @@ static struct device_type_template ssc_template = {
 	.lu_online	= spc_lu_online,
 	.lu_offline	= spc_lu_offline,
 	.lu_exit	= spc_lu_exit,
+	.no_medium_ops	= ssc_no_medium_ops,
+	.nr_no_medium_ops = ARRAY_SIZE(ssc_no_medium_ops),
 
 	.ops		= {
 		{spc_test_unit,},

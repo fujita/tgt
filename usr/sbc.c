@@ -210,12 +210,6 @@ static int sbc_unmap(int host_no, struct scsi_cmd *cmd)
 		goto sense;
 	}
 
-	if (lu->attrs.removable && !lu->attrs.online) {
-		key = NOT_READY;
-		asc = ASC_MEDIUM_NOT_PRESENT;
-		goto sense;
-	}
-
 	if (!lu->attrs.thinprovisioning) {
 		key = ILLEGAL_REQUEST;
 		asc = ASC_INVALID_OP_CODE;
@@ -265,12 +259,6 @@ static int sbc_rw(int host_no, struct scsi_cmd *cmd)
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_LUN_NOT_SUPPORTED;
 	struct scsi_lu *lu = cmd->dev;
-
-	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
-		key = NOT_READY;
-		asc = ASC_MEDIUM_NOT_PRESENT;
-		goto sense;
-	}
 
 	lba = scsi_rw_offset(cmd->scb);
 	tl  = scsi_rw_count(cmd->scb);
@@ -451,12 +439,6 @@ static int sbc_read_capacity(int host_no, struct scsi_cmd *cmd)
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_LUN_NOT_SUPPORTED;
 
-	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
-		key = NOT_READY;
-		asc = ASC_MEDIUM_NOT_PRESENT;
-		goto sense;
-	}
-
 	if (!(scb[8] & 0x1) && (scb[2] | scb[3] | scb[4] | scb[5])) {
 		asc = ASC_INVALID_FIELD_IN_CDB;
 		goto sense;
@@ -484,12 +466,6 @@ static int sbc_verify(int host_no, struct scsi_cmd *cmd)
 	int vprotect, bytchk, ret;
 	uint64_t lba;
 	uint32_t tl;
-
-	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
-		key = NOT_READY;
-		asc = ASC_MEDIUM_NOT_PRESENT;
-		goto sense;
-	}
 
 	vprotect = cmd->scb[1] & 0xe0;
 	if (vprotect) {
@@ -550,11 +526,6 @@ static int sbc_readcapacity16(int host_no, struct scsi_cmd *cmd)
 	uint64_t size;
 	uint32_t val;
 
-	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
-		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
-		return SAM_STAT_CHECK_CONDITION;
-	}
-
 	alloc_len = get_unaligned_be32(&cmd->scb[10]);
 	memset(data, 0, sizeof(data));
 
@@ -579,12 +550,6 @@ static int sbc_getlbastatus(int host_no, struct scsi_cmd *cmd)
 	uint64_t lba, nr_blocks;
 	uint16_t asc;
 	unsigned char key;
-
-	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
-		key = NOT_READY;
-		asc = ASC_MEDIUM_NOT_PRESENT;
-		goto sense;
-	}
 
 	lba = get_unaligned_be64(&cmd->scb[2]);
 	nr_blocks = cmd->dev->size >> cmd->dev->logical_blk_shift;
@@ -660,12 +625,6 @@ static int sbc_sync_cache(int host_no, struct scsi_cmd *cmd)
 	uint16_t asc = ASC_LUN_NOT_SUPPORTED;
 
 	scsi_set_in_resid_by_actual(cmd, 0);
-
-	if (cmd->dev->attrs.removable && !cmd->dev->attrs.online) {
-		key = NOT_READY;
-		asc = ASC_MEDIUM_NOT_PRESENT;
-		goto sense;
-	}
 
 	ret = cmd->dev->bst->bs_cmd_submit(cmd);
 	switch (ret) {
@@ -757,6 +716,10 @@ static bool sbc_reservation_allows(struct scsi_cmd *cmd)
 	}
 }
 
+static const uint8_t sbc_no_medium_ops[] = {
+	SPC_NO_MEDIUM_OPS,
+};
+
 static struct device_type_template sbc_template = {
 	.type		= TYPE_DISK,
 	.lu_init	= sbc_lu_init,
@@ -765,6 +728,8 @@ static struct device_type_template sbc_template = {
 	.lu_offline	= spc_lu_offline,
 	.lu_exit	= spc_lu_exit,
 	.reservation_allows = sbc_reservation_allows,
+	.no_medium_ops	= sbc_no_medium_ops,
+	.nr_no_medium_ops = ARRAY_SIZE(sbc_no_medium_ops),
 	.ops		= {
 		{spc_test_unit,},
 		{spc_illegal_op,},

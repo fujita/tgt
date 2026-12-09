@@ -812,6 +812,10 @@ static tgtadm_err smc_lu_config(struct scsi_lu *lu, char *params)
 	return adm_err;
 }
 
+static const uint8_t smc_no_medium_ops[] = {
+	SPC_NO_MEDIUM_OPS,
+};
+
 struct device_type_template smc_template = {
 	.type		= TYPE_MEDIUM_CHANGER,
 	.bs_name	= "smc",
@@ -821,6 +825,8 @@ struct device_type_template smc_template = {
 	.lu_online	= spc_lu_online,
 	.lu_offline	= spc_lu_offline,
 	.lu_config	= smc_lu_config,
+	.no_medium_ops	= smc_no_medium_ops,
+	.nr_no_medium_ops = ARRAY_SIZE(smc_no_medium_ops),
 	.ops	= {
 		{spc_test_unit,},
 		{spc_illegal_op,},

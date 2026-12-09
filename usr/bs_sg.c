@@ -398,6 +398,10 @@ static tgtadm_err bs_sg_lu_config(struct scsi_lu *lu, char *params)
 	return spc_lu_config(lu, params);
 }
 
+static const uint8_t sg_no_medium_ops[] = {
+	SPC_NO_MEDIUM_OPS,
+};
+
 static struct device_type_template sg_template = {
 	.type			= TYPE_PT,
 	.lu_init		= bs_sg_lu_init,
@@ -405,6 +409,8 @@ static struct device_type_template sg_template = {
 	.lu_online		= spc_lu_online,
 	.lu_offline		= spc_lu_offline,
 	.lu_exit		= spc_lu_exit,
+	.no_medium_ops		= sg_no_medium_ops,
+	.nr_no_medium_ops	= ARRAY_SIZE(sg_no_medium_ops),
 };
 
 __attribute__((constructor)) static void bs_sg_constructor(void)
