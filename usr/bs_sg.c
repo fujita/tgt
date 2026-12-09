@@ -131,7 +131,7 @@ static void bs_sg_cmd_setup(struct sg_io_hdr *hdr,
 
 /* The private data of the sg backing store */
 struct bs_sg_info {
-	/* The sg device that bs_sg_open() opened */
+	/* The sg device that bs_sg_create() opened */
 	int fd;
 };
 
@@ -261,20 +261,20 @@ static int init_sg_device(int fd)
 	return 0;
 }
 
-static int bs_sg_open(struct scsi_lu *lu, void *priv, char *path,
-		      struct bs_open_info *oinfo)
+static tgtadm_err bs_sg_create(struct scsi_lu *lu, void *priv, char *path,
+			       char *bsopts, struct bs_open_info *oinfo)
 {
 	int sg_fd, err;
 
 	if (chk_sg_device(path)) {
 		eprintf("Not recognized %s as an SG device\n", path);
-		return -EINVAL;
+		return TGTADM_INVALID_REQUEST;
 	}
 
 	sg_fd = open(path, O_RDWR);
 	if (sg_fd < 0) {
 		eprintf("Could not open %s, %m\n", path);
-		return sg_fd;
+		return TGTADM_INVALID_REQUEST;
 	}
 
 	err = init_sg_device(sg_fd);
@@ -290,14 +290,14 @@ static int bs_sg_open(struct scsi_lu *lu, void *priv, char *path,
 	}
 
 	((struct bs_sg_info *)priv)->fd = sg_fd;
-	return 0;
+	return TGTADM_SUCCESS;
 
 close_fd:
 	close(sg_fd);
-	return err;
+	return TGTADM_INVALID_REQUEST;
 }
 
-static void bs_sg_close(struct scsi_lu *lu, void *priv)
+static void bs_sg_destroy(struct scsi_lu *lu, void *priv)
 {
 	struct bs_sg_info *info = priv;
 
@@ -308,8 +308,8 @@ static void bs_sg_close(struct scsi_lu *lu, void *priv)
 static struct backingstore_template sg_bst = {
 	.bs_name		= "sg",
 	.bs_datasize		= sizeof(struct bs_sg_info),
-	.bs_open		= bs_sg_open,
-	.bs_close		= bs_sg_close,
+	.bs_create		= bs_sg_create,
+	.bs_destroy		= bs_sg_destroy,
 	.bs_cmd_submit		= bs_sg_cmd_submit,
 };
 

@@ -47,7 +47,7 @@
 struct bs_ssc_info {
 	/* First, so that BS_THREAD_I() works. */
 	struct bs_thread_info thread;
-	/* The tape image that bs_ssc_open() opened */
+	/* The tape image that bs_ssc_create() opened */
 	int fd;
 	struct ssc_info ssc;
 };
@@ -697,21 +697,17 @@ static void tape_rdwr_request(struct scsi_cmd *cmd)
 			cmd, cmd->scb[0], ret, length, cmd->offset);
 }
 
-static tgtadm_err bs_ssc_init(struct scsi_lu *lu, void *priv, char *bsopts)
+static tgtadm_err bs_ssc_create(struct scsi_lu *lu, void *priv, char *path,
+				char *bsopts, struct bs_open_info *oinfo)
 {
 	struct bs_thread_info *info = priv;
-	return bs_thread_open(info, tape_rdwr_request, 1);
-}
-
-static int bs_ssc_open(struct scsi_lu *lu, void *priv, char *path,
-		       struct bs_open_info *oinfo)
-{
 	struct ssc_info *ssc;
 	char *cart = NULL;
 	ssize_t rd;
 	int ret, ssc_fd;
 	uint64_t ssc_size;
 	struct blk_header_info *h;
+	tgtadm_err adm_err;
 
 	ssc = &((struct bs_ssc_info *)priv)->ssc;
 
@@ -719,7 +715,7 @@ static int bs_ssc_open(struct scsi_lu *lu, void *priv, char *path,
 				  NULL);
 	if (ssc_fd < 0) {
 		eprintf("Could not open %s %m\n", path);
-		return ssc_fd;
+		return TGTADM_INVALID_REQUEST;
 	}
 	eprintf("Backing store %s, %d\n", path, ssc_fd);
 
@@ -765,34 +761,36 @@ static int bs_ssc_open(struct scsi_lu *lu, void *priv, char *path,
 	}
 
 	dprintf("Media size: %d, media type: %s\n", h->blk_sz, cart);
+
+	adm_err = bs_thread_open(info, tape_rdwr_request, 1);
+	if (adm_err) {
+		close(ssc_fd);
+		return adm_err;
+	}
+
 	((struct bs_ssc_info *)priv)->fd = ssc_fd;
 	oinfo->size = ssc_size;
-	return 0;
+	return TGTADM_SUCCESS;
 
 close_fd:
 	close(ssc_fd);
-	return -1;
+	return TGTADM_INVALID_REQUEST;
 }
 
-static void bs_ssc_exit(struct scsi_lu *lu, void *priv)
+static void bs_ssc_destroy(struct scsi_lu *lu, void *priv)
 {
 	struct bs_thread_info *info = priv;
-	bs_thread_close(info);
-}
 
-static void bs_ssc_close(struct scsi_lu *lu, void *priv)
-{
 	dprintf("##### Close #####\n");
 	close(((struct bs_ssc_info *)priv)->fd);
+	bs_thread_close(info);
 }
 
 static struct backingstore_template ssc_bst = {
 	.bs_name		= "ssc",
 	.bs_datasize		= sizeof(struct bs_ssc_info),
-	.bs_init		= bs_ssc_init,
-	.bs_exit		= bs_ssc_exit,
-	.bs_open		= bs_ssc_open,
-	.bs_close		= bs_ssc_close,
+	.bs_create		= bs_ssc_create,
+	.bs_destroy		= bs_ssc_destroy,
 	.bs_cmd_submit		= bs_thread_cmd_submit,
 };
 

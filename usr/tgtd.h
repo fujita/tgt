@@ -219,7 +219,7 @@ struct device_type_template {
 	struct list_head device_type_siblings;
 };
 
-/* What bs_open() found out about the backing store. */
+/* What bs_create() found out about the backing store. */
 struct bs_open_info {
 	uint64_t size;
 	/* false if the backing store could be opened only for reading. */
@@ -232,37 +232,35 @@ struct backingstore_template {
 	const char *bs_name;
 	int bs_datasize;
 	/*
-	 * bs_init() is called once when a logical unit is created, and
-	 * bs_exit() is called once when it is deleted. bs_exit() releases
-	 * what bs_init() acquired.
-	 *
-	 * bs_open() and bs_close() are called for each path, between
-	 * bs_init() and bs_exit(). This happens when the logical unit is
-	 * created with a path, when its path is changed, and when media is
-	 * loaded and unloaded. bs_close() releases what bs_open() acquired.
-	 * bs_close() is called only when the logical unit has no command
-	 * in progress.
-	 *
-	 * bs_open() reports what it found out in *oinfo. The caller fills
-	 * *oinfo with defaults (size 0, writable, block size unknown)
-	 * before the call, so bs_open() sets only what it knows.
-	 * bs_open() does not change the attributes of the logical unit;
-	 * the caller applies *oinfo.
-	 *
-	 * When bs_open() fails, it releases what it has acquired and
-	 * returns nonzero. The caller ignores *oinfo then.
-	 *
-	 * All four are optional. Without bs_open(), nothing is opened and
-	 * *oinfo keeps the defaults.
+	 * bs_create() creates the backing store of one medium: it sets
+	 * up priv and opens path. bs_destroy() closes the medium and
+	 * releases what bs_create() acquired. They are called each time
+	 * the medium changes: when the logical unit is created with a
+	 * path, when its path is changed, when media is loaded and
+	 * unloaded, and when the logical unit is deleted. bs_destroy() is
+	 * called only when the logical unit has no command in progress.
 	 *
 	 * priv is the private data of the backing store, bs_datasize
-	 * bytes. These four functions use priv, not bs_priv(lu).
+	 * bytes, filled with zeros before bs_create(). Both functions use
+	 * priv, not bs_priv(lu). bsopts is the --bsopts string given
+	 * when the logical unit was created, or NULL. path and bsopts
+	 * belong to the caller; copy them to keep them.
+	 *
+	 * bs_create() reports what it found out in *oinfo. The caller
+	 * fills *oinfo with defaults (size 0, writable, block size
+	 * unknown) before the call, so bs_create() sets only what it
+	 * knows. bs_create() does not change the attributes of the
+	 * logical unit; the caller applies *oinfo.
+	 *
+	 * When bs_create() fails, it releases what it has acquired and
+	 * returns an error. The caller ignores *oinfo then.
+	 *
+	 * Both are optional. Without bs_create(), nothing is opened and
+	 * *oinfo keeps the defaults.
 	 */
-	int (*bs_open)(struct scsi_lu *lu, void *priv, char *path,
-		       struct bs_open_info *oinfo);
-	void (*bs_close)(struct scsi_lu *lu, void *priv);
-	tgtadm_err (*bs_init)(struct scsi_lu *lu, void *priv, char *bsopts);
-	void (*bs_exit)(struct scsi_lu *lu, void *priv);
+	tgtadm_err (*bs_create)(struct scsi_lu *lu, void *priv, char *path,
+				char *bsopts, struct bs_open_info *oinfo);
+	void (*bs_destroy)(struct scsi_lu *lu, void *priv);
 	int (*bs_cmd_submit)(struct scsi_cmd *cmd);
 	int bs_oflags_supported;
 	/* The backing store supports thin provisioning (UNMAP). */
@@ -336,6 +334,11 @@ struct scsi_lu {
 	uint64_t size;
 	uint64_t lun;
 	char *path;
+	/*
+	 * The --bsopts string, given to bs_create() for each medium. It
+	 * is not shown, because it can hold a key (rbd).
+	 */
+	char *bsopts;
 	int bsoflags;
 	unsigned int logical_blk_shift;
 
@@ -365,7 +368,7 @@ struct scsi_lu {
 	/*
 	 * Whether the OS allowed the backing store to be opened for
 	 * writing. It is true when the logical unit is created, and it is
-	 * set from bs_open_info after each successful bs_open(). This is
+	 * set from bs_open_info after each successful bs_create(). This is
 	 * not an admin setting; attrs.readonly is.
 	 */
 	bool backing_writable;

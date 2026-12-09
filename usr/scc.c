@@ -51,8 +51,8 @@ static void scc_lu_init(struct scsi_lu *lu)
 
 /*
  * The backing store of the controller. A controller has no medium, so
- * it has no bs_open() or bs_close(), and the size stays 0. No command
- * of the controller goes to the backing store, so it has no
+ * it has no bs_create() or bs_destroy(), and the size stays 0. No
+ * command of the controller goes to the backing store, so it has no
  * bs_cmd_submit either.
  */
 static struct backingstore_template scc_bst = {

@@ -419,10 +419,11 @@ static void update_lbppbe(struct scsi_lu *lu, int physical_blk_size)
 }
 
 /*
- * Change the medium of the logical unit: close the one it has, if any,
- * and open path with the backing store, unless path is NULL. This is
- * the only place that opens and closes the backing store. The caller
- * makes sure that the logical unit has no command in progress.
+ * Change the medium of the logical unit: destroy the backing store of
+ * the one it has, if any, and create one for path, unless path is
+ * NULL. This is the only place that creates and destroys the backing
+ * store. The caller makes sure that the logical unit has no command in
+ * progress.
  */
 static tgtadm_err lu_medium_set(struct scsi_lu *lu, char *path)
 {
@@ -432,6 +433,7 @@ static tgtadm_err lu_medium_set(struct scsi_lu *lu, char *path)
 		.physical_blk_size = 0,
 	};
 	char *copy = NULL;
+	tgtadm_err adm_err;
 
 	if (path) {
 		copy = strdup(path);
@@ -440,8 +442,8 @@ static tgtadm_err lu_medium_set(struct scsi_lu *lu, char *path)
 	}
 
 	if (lu->path) {
-		if (lu->bst->bs_close)
-			lu->bst->bs_close(lu, bs_priv(lu));
+		if (lu->bst->bs_destroy)
+			lu->bst->bs_destroy(lu, bs_priv(lu));
 		free(lu->path);
 		lu->path = NULL;
 		lu->size = 0;
@@ -450,10 +452,14 @@ static tgtadm_err lu_medium_set(struct scsi_lu *lu, char *path)
 	if (!path)
 		return TGTADM_SUCCESS;
 
-	if (lu->bst->bs_open &&
-	    lu->bst->bs_open(lu, bs_priv(lu), path, &oinfo)) {
-		free(copy);
-		return TGTADM_INVALID_REQUEST;
+	if (lu->bst->bs_create) {
+		memset(bs_priv(lu), 0, lu->bst->bs_datasize);
+		adm_err = lu->bst->bs_create(lu, bs_priv(lu), path,
+					     lu->bsopts, &oinfo);
+		if (adm_err) {
+			free(copy);
+			return adm_err;
+		}
 	}
 
 	lu->path = copy;
@@ -671,6 +677,8 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	lu->tgt = target;
 	lu->lun = lun;
 	lu->bsoflags = lu_bsoflags;
+	lu->bsopts = bsopts;
+	bsopts = NULL;
 	lu->backing_writable = true;
 
 	tgt_cmd_queue_init(&lu->cmd_queue);
@@ -703,14 +711,6 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	if (lu->dev_type_template.lu_init)
 		lu->dev_type_template.lu_init(lu);
 
-	if (lu->bst->bs_init) {
-		if (bsopts)
-			dprintf("bsopts=%s\n", bsopts);
-		adm_err = lu->bst->bs_init(lu, bs_priv(lu), bsopts);
-		if (adm_err)
-			goto fail_lu_init;
-	}
-
 	if (backing && !path) {
 		lu->attrs.removable = 1;
 		lu->attrs.online    = 0;
@@ -719,7 +719,7 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	if (backing && path) {
 		adm_err = tgt_device_path_update(target, lu, path);
 		if (adm_err)
-			goto fail_bs_init;
+			goto fail;
 	}
 
 	if (tgt_drivers[target->lid]->lu_create)
@@ -769,10 +769,8 @@ out:
 		free(bsopts);
 	return adm_err;
 
-fail_bs_init:
-	if (lu->bst->bs_exit)
-		lu->bst->bs_exit(lu, bs_priv(lu));
-fail_lu_init:
+fail:
+	free(lu->bsopts);
 	free(lu);
 	goto out;
 }
@@ -804,9 +802,7 @@ tgtadm_err tgt_device_destroy(int tid, uint64_t lun, int force)
 		lu->dev_type_template.lu_exit(lu);
 
 	lu_medium_set(lu, NULL);
-
-	if (lu->bst->bs_exit)
-		lu->bst->bs_exit(lu, bs_priv(lu));
+	free(lu->bsopts);
 
 	list_for_each_entry(itn, &target->it_nexus_list, nexus_siblings) {
 		list_for_each_entry_safe(itn_lu, next, &itn->itn_itl_info_list,

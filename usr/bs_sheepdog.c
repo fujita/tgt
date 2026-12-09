@@ -1393,48 +1393,8 @@ static void bs_sheepdog_request(struct scsi_cmd *cmd)
 		inflight_release(ai, &myself);
 }
 
-static int bs_sheepdog_open(struct scsi_lu *lu, void *priv, char *path,
-			    struct bs_open_info *oinfo)
-{
-	struct bs_thread_info *info = priv;
-	struct sheepdog_access_info *ai =
-		(struct sheepdog_access_info *)(info + 1);
-	int ret;
-
-	ret = sd_open(ai, path, 0);
-	if (ret)
-		return ret;
-
-	oinfo->size = ai->inode.vdi_size;
-
-	return 0;
-}
-
-static void bs_sheepdog_close(struct scsi_lu *lu, void *priv)
-{
-	struct bs_thread_info *info = priv;
-	struct sheepdog_access_info *ai =
-		(struct sheepdog_access_info *)(info + 1);
-
-	sd_close(ai);
-}
-
-static tgtadm_err bs_sheepdog_init(struct scsi_lu *lu, void *priv,
-				   char *bsopts)
-{
-	struct bs_thread_info *info = priv;
-	struct sheepdog_access_info *ai =
-		(struct sheepdog_access_info *)(info + 1);
-
-	INIT_LIST_HEAD(&ai->fd_list_head);
-	pthread_rwlock_init(&ai->fd_list_lock, NULL);
-	pthread_rwlock_init(&ai->inode_lock, NULL);
-	pthread_mutex_init(&ai->inode_version_mutex, NULL);
-
-	return bs_thread_open(info, bs_sheepdog_request, nr_iothreads);
-}
-
-static void bs_sheepdog_exit(struct scsi_lu *lu, void *priv)
+/* Release what bs_sheepdog_create() set up before sd_open(). */
+static void bs_sheepdog_release(struct scsi_lu *lu, void *priv)
 {
 	struct bs_thread_info *info = priv;
 	struct sheepdog_access_info *ai =
@@ -1456,14 +1416,50 @@ static void bs_sheepdog_exit(struct scsi_lu *lu, void *priv)
 	dprintf("cleaned logical unit %p safely\n", lu);
 }
 
+static tgtadm_err bs_sheepdog_create(struct scsi_lu *lu, void *priv,
+				     char *path, char *bsopts,
+				     struct bs_open_info *oinfo)
+{
+	struct bs_thread_info *info = priv;
+	struct sheepdog_access_info *ai =
+		(struct sheepdog_access_info *)(info + 1);
+	tgtadm_err adm_err;
+
+	INIT_LIST_HEAD(&ai->fd_list_head);
+	pthread_rwlock_init(&ai->fd_list_lock, NULL);
+	pthread_rwlock_init(&ai->inode_lock, NULL);
+	pthread_mutex_init(&ai->inode_version_mutex, NULL);
+
+	adm_err = bs_thread_open(info, bs_sheepdog_request, nr_iothreads);
+	if (adm_err)
+		return adm_err;
+
+	if (sd_open(ai, path, 0)) {
+		bs_sheepdog_release(lu, priv);
+		return TGTADM_INVALID_REQUEST;
+	}
+
+	oinfo->size = ai->inode.vdi_size;
+
+	return TGTADM_SUCCESS;
+}
+
+static void bs_sheepdog_destroy(struct scsi_lu *lu, void *priv)
+{
+	struct bs_thread_info *info = priv;
+	struct sheepdog_access_info *ai =
+		(struct sheepdog_access_info *)(info + 1);
+
+	sd_close(ai);
+	bs_sheepdog_release(lu, priv);
+}
+
 static struct backingstore_template sheepdog_bst = {
 	.bs_name		= "sheepdog",
 	.bs_datasize		=
 	sizeof(struct bs_thread_info) + sizeof(struct sheepdog_access_info),
-	.bs_open		= bs_sheepdog_open,
-	.bs_close		= bs_sheepdog_close,
-	.bs_init		= bs_sheepdog_init,
-	.bs_exit		= bs_sheepdog_exit,
+	.bs_create		= bs_sheepdog_create,
+	.bs_destroy		= bs_sheepdog_destroy,
 	.bs_cmd_submit		= bs_thread_cmd_submit,
 };
 

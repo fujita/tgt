@@ -52,7 +52,7 @@ static void cmd_error_sense(struct scsi_cmd *cmd, uint8_t key, uint16_t asc)
 struct bs_rdwr_info {
 	/* First, so that BS_THREAD_I() works. */
 	struct bs_thread_info thread;
-	/* The file that bs_rdwr_open() opened, and its size */
+	/* The file that bs_rdwr_create() opened, and its size */
 	int fd;
 	uint64_t size;
 };
@@ -418,12 +418,14 @@ verify:
 	}
 }
 
-static int bs_rdwr_open(struct scsi_lu *lu, void *priv, char *path,
-			struct bs_open_info *oinfo)
+static tgtadm_err bs_rdwr_create(struct scsi_lu *lu, void *priv, char *path,
+				 char *bsopts, struct bs_open_info *oinfo)
 {
+	struct bs_thread_info *info = priv;
 	uint32_t physical_blk_size = 0;
 	uint64_t rdwr_size;
 	bool writable = true;
+	tgtadm_err adm_err;
 	int rdwr_fd;
 
 	rdwr_fd = backed_file_open(path, O_RDWR|O_LARGEFILE|lu->bsoflags,
@@ -436,7 +438,13 @@ static int bs_rdwr_open(struct scsi_lu *lu, void *priv, char *path,
 		writable = false;
 	}
 	if (rdwr_fd < 0)
-		return rdwr_fd;
+		return TGTADM_INVALID_REQUEST;
+
+	adm_err = bs_thread_open(info, bs_rdwr_request, nr_iothreads);
+	if (adm_err) {
+		close(rdwr_fd);
+		return adm_err;
+	}
 
 	((struct bs_rdwr_info *)priv)->fd = rdwr_fd;
 	((struct bs_rdwr_info *)priv)->size = rdwr_size;
@@ -446,32 +454,19 @@ static int bs_rdwr_open(struct scsi_lu *lu, void *priv, char *path,
 	return 0;
 }
 
-static void bs_rdwr_close(struct scsi_lu *lu, void *priv)
+static void bs_rdwr_destroy(struct scsi_lu *lu, void *priv)
 {
+	struct bs_thread_info *info = priv;
+
 	close(((struct bs_rdwr_info *)priv)->fd);
-}
-
-static tgtadm_err bs_rdwr_init(struct scsi_lu *lu, void *priv, char *bsopts)
-{
-	struct bs_thread_info *info = priv;
-
-	return bs_thread_open(info, bs_rdwr_request, nr_iothreads);
-}
-
-static void bs_rdwr_exit(struct scsi_lu *lu, void *priv)
-{
-	struct bs_thread_info *info = priv;
-
 	bs_thread_close(info);
 }
 
 static struct backingstore_template rdwr_bst = {
 	.bs_name		= "rdwr",
 	.bs_datasize		= sizeof(struct bs_rdwr_info),
-	.bs_open		= bs_rdwr_open,
-	.bs_close		= bs_rdwr_close,
-	.bs_init		= bs_rdwr_init,
-	.bs_exit		= bs_rdwr_exit,
+	.bs_create		= bs_rdwr_create,
+	.bs_destroy		= bs_rdwr_destroy,
 	.bs_cmd_submit		= bs_thread_cmd_submit,
 	.bs_oflags_supported    = O_SYNC | O_DIRECT,
 	.bs_thin_provisioning	= true,
@@ -480,10 +475,8 @@ static struct backingstore_template rdwr_bst = {
 static struct backingstore_template mmc_bst = {
 	.bs_name		= "mmc",
 	.bs_datasize		= sizeof(struct bs_rdwr_info),
-	.bs_open		= bs_rdwr_open,
-	.bs_close		= bs_rdwr_close,
-	.bs_init		= bs_rdwr_init,
-	.bs_exit		= bs_rdwr_exit,
+	.bs_create		= bs_rdwr_create,
+	.bs_destroy		= bs_rdwr_destroy,
 	.bs_cmd_submit		= bs_thread_cmd_submit,
 	.bs_oflags_supported    = O_SYNC | O_DIRECT,
 };
@@ -491,10 +484,8 @@ static struct backingstore_template mmc_bst = {
 static struct backingstore_template smc_bst = {
 	.bs_name		= "smc",
 	.bs_datasize		= sizeof(struct bs_rdwr_info),
-	.bs_open		= bs_rdwr_open,
-	.bs_close		= bs_rdwr_close,
-	.bs_init		= bs_rdwr_init,
-	.bs_exit		= bs_rdwr_exit,
+	.bs_create		= bs_rdwr_create,
+	.bs_destroy		= bs_rdwr_destroy,
 	.bs_cmd_submit		= bs_thread_cmd_submit,
 	.bs_oflags_supported    = O_SYNC | O_DIRECT,
 };

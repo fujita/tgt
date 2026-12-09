@@ -57,7 +57,7 @@ struct bs_aio_info {
 	int resubmit;
 
 	struct scsi_lu *lu;
-	/* The file that bs_aio_open() opened */
+	/* The file that bs_aio_create() opened */
 	int fd;
 	int evt_fd;
 
@@ -318,56 +318,15 @@ retry_getevts:
 	}
 }
 
-static int bs_aio_open(struct scsi_lu *lu, void *priv, char *path,
-		       struct bs_open_info *oinfo)
+static tgtadm_err bs_aio_create(struct scsi_lu *lu, void *priv, char *path,
+				char *bsopts, struct bs_open_info *oinfo)
 {
 	struct bs_aio_info *info = priv;
 	uint32_t physical_blk_size = 0;
 	uint64_t aio_size;
 	bool writable = true;
-	int aio_fd;
+	int i, ret, afd, aio_fd;
 
-	eprintf("open %s, RW, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
-		path, info->lu->tgt->tid, info->lu->lun);
-	aio_fd = backed_file_open(path, O_RDWR|O_LARGEFILE|O_DIRECT, &aio_size,
-				  &physical_blk_size);
-	/* If we get access denied, try opening the file in readonly mode */
-	if (aio_fd == -1 && (errno == EACCES || errno == EROFS)) {
-		eprintf("open %s, READONLY, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
-			path, info->lu->tgt->tid, info->lu->lun);
-		aio_fd = backed_file_open(path, O_RDONLY|O_LARGEFILE|O_DIRECT,
-					  &aio_size, &physical_blk_size);
-		writable = false;
-	}
-	if (aio_fd < 0) {
-		eprintf("failed to open %s, for tgt:%d lun:%"PRId64 ", %m\n",
-			path, info->lu->tgt->tid, info->lu->lun);
-		return aio_fd;
-	}
-
-	eprintf("%s opened successfully for tgt:%d lun:%"PRId64 "\n",
-		path, info->lu->tgt->tid, info->lu->lun);
-
-	info->fd = aio_fd;
-	oinfo->size = aio_size;
-	oinfo->writable = writable;
-	oinfo->physical_blk_size = physical_blk_size;
-	return 0;
-}
-
-static void bs_aio_close(struct scsi_lu *lu, void *priv)
-{
-	struct bs_aio_info *info = priv;
-
-	close(info->fd);
-}
-
-static tgtadm_err bs_aio_init(struct scsi_lu *lu, void *priv, char *bsopts)
-{
-	struct bs_aio_info *info = priv;
-	int i, ret, afd;
-
-	memset(info, 0, sizeof(*info));
 	INIT_LIST_HEAD(&info->dev_list_entry);
 	INIT_LIST_HEAD(&info->cmd_wait_list);
 	info->lu = lu;
@@ -398,6 +357,34 @@ static tgtadm_err bs_aio_init(struct scsi_lu *lu, void *priv, char *bsopts)
 		goto close_eventfd;
 	info->evt_fd = afd;
 
+	eprintf("open %s, RW, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
+		path, info->lu->tgt->tid, info->lu->lun);
+	aio_fd = backed_file_open(path, O_RDWR|O_LARGEFILE|O_DIRECT, &aio_size,
+				  &physical_blk_size);
+	/* If we get access denied, try opening the file in readonly mode */
+	if (aio_fd == -1 && (errno == EACCES || errno == EROFS)) {
+		eprintf("open %s, READONLY, O_DIRECT for tgt:%d lun:%"PRId64 "\n",
+			path, info->lu->tgt->tid, info->lu->lun);
+		aio_fd = backed_file_open(path, O_RDONLY|O_LARGEFILE|O_DIRECT,
+					  &aio_size, &physical_blk_size);
+		writable = false;
+	}
+	if (aio_fd < 0) {
+		eprintf("failed to open %s, for tgt:%d lun:%"PRId64 ", %m\n",
+			path, info->lu->tgt->tid, info->lu->lun);
+		tgt_event_del(afd);
+		close(afd);
+		io_destroy(info->ctx);
+		return TGTADM_INVALID_REQUEST;
+	}
+
+	eprintf("%s opened successfully for tgt:%d lun:%"PRId64 "\n",
+		path, info->lu->tgt->tid, info->lu->lun);
+
+	info->fd = aio_fd;
+	oinfo->size = aio_size;
+	oinfo->writable = writable;
+	oinfo->physical_blk_size = physical_blk_size;
 	return TGTADM_SUCCESS;
 
 close_eventfd:
@@ -407,10 +394,11 @@ close_ctx:
 	return TGTADM_UNKNOWN_ERR;
 }
 
-static void bs_aio_exit(struct scsi_lu *lu, void *priv)
+static void bs_aio_destroy(struct scsi_lu *lu, void *priv)
 {
 	struct bs_aio_info *info = priv;
 
+	close(info->fd);
 	tgt_event_del(info->evt_fd);
 	close(info->evt_fd);
 	io_destroy(info->ctx);
@@ -419,10 +407,8 @@ static void bs_aio_exit(struct scsi_lu *lu, void *priv)
 static struct backingstore_template aio_bst = {
 	.bs_name		= "aio",
 	.bs_datasize    	= sizeof(struct bs_aio_info),
-	.bs_init		= bs_aio_init,
-	.bs_exit		= bs_aio_exit,
-	.bs_open		= bs_aio_open,
-	.bs_close       	= bs_aio_close,
+	.bs_create		= bs_aio_create,
+	.bs_destroy		= bs_aio_destroy,
 	.bs_cmd_submit  	= bs_aio_cmd_submit,
 };
 

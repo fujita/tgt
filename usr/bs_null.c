@@ -36,18 +36,18 @@ int bs_null_cmd_submit(struct scsi_cmd *cmd)
 	return 0;
 }
 
-static int bs_null_open(struct scsi_lu *lu, void *priv, char *path,
-			struct bs_open_info *oinfo)
+static tgtadm_err bs_null_create(struct scsi_lu *lu, void *priv, char *path,
+				 char *bsopts, struct bs_open_info *oinfo)
 {
 	oinfo->size = NULL_BS_DEV_SIZE;
 	dprintf("NULL backing store open, size: %" PRIu64 "\n", oinfo->size);
-	return 0;
+	return TGTADM_SUCCESS;
 }
 
 static struct backingstore_template null_bst = {
 	.bs_name		= "null",
 	.bs_datasize		= 0,
-	.bs_open		= bs_null_open,
+	.bs_create		= bs_null_create,
 	.bs_cmd_submit		= bs_null_cmd_submit,
 };
 
