@@ -1937,6 +1937,21 @@ static int iser_tm_done(struct mgmt_req *mreq)
 	struct iscsi_tm_rsp *rsp_bhs =
 		(struct iscsi_tm_rsp *) task->pdu.bhs;
 
+	/*
+	 * A TMF that waited for commands (MGMT_REQ_QUEUED) is back from
+	 * the SCSI layer, so drop the reference that iser_tm_exec() took.
+	 * For a TMF that is done at once, iser_tm_exec() has not set the
+	 * flag yet and drops the reference itself.
+	 */
+	if (task_in_scsi(task)) {
+		clear_task_in_scsi(task);
+		iser_conn_put(conn);
+	}
+
+	/* Like iscsi_tm_done(), send no response on a closed connection. */
+	if (conn->h.state != STATE_FULL)
+		return 0;
+
 	memset(rsp_bhs, 0, sizeof(*rsp_bhs));
 	rsp_bhs->opcode = ISCSI_OP_SCSI_TMFUNC_RSP;
 	rsp_bhs->flags = ISCSI_FLAG_CMD_FINAL;

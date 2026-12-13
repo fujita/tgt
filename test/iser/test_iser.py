@@ -31,6 +31,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 from harness import Tgtd, TGTADM, CONTROL_PORT, make_image, lba_pattern
 from scsi import *
 from sgio import SgDevice
+from iser_initiator import IserSession, ConnectionDown, iser_header
+from initiator import (OP_SCSI_CMD, OP_SCSI_RSP, OP_TMF_REQ, OP_TMF_RSP,
+                       FLAG_F, FLAG_W, ATTR_SIMPLE, TMF_ABORT_TASK,
+                       encode_lun)
+from test_pt import find_sg, SLOW_PRODUCT
 
 ADDR = os.environ.get("TGT_ISER_ADDR", "192.168.77.1")
 ISER_PORT = 3260
@@ -439,6 +444,115 @@ class DiskTest(IserTestCase):
         for t in threads:
             t.join()
         self.assertEqual(errors, [])
+
+
+class TmfTest(IserTestCase):
+    """Task management functions, sent by the iSER initiator of the tests.
+
+    The LU passes the commands to the slow disk of the VM, which does one
+    I/O a second, so a command can be aborted while the disk has it.
+    """
+
+    SLOW = "iqn.2026-12.org.tgt.test:iser-slow"
+    # The receive buffers that tgtd posts for a connection after login:
+    # 3 * MaxQueueCmd (128) + 10. See iser_login_complete().
+    NR_RX = 3 * 128 + 10
+
+    @classmethod
+    def setup_targets(cls, tgtd):
+        tgtd.new_target(1, cls.SLOW)
+        tgtd.new_lun(1, 1, find_sg(SLOW_PRODUCT), "--device-type", "pt",
+                     "--bstype", "sg")
+
+    def session(self):
+        s = IserSession(ADDR, ISER_PORT)
+        self.addCleanup(s.close)
+        s.login(self.SLOW)
+        for _ in range(3):
+            if s.command(tur()).status == 0:
+                break
+        return s
+
+    def connections(self):
+        return self.tgtd.tgtadm("--op", "show", "--mode", "conn",
+                                "--tid", 1)
+
+    def assertConnectionsFreed(self):
+        # After a disconnect tgtd frees the connection when the RDMA CM
+        # reports TIMEWAIT_EXIT, a few seconds later.
+        deadline = time.monotonic() + 30
+        while self.connections() and time.monotonic() < deadline:
+            time.sleep(0.5)
+        self.assertEqual(self.connections(), "")
+
+    def abort_third_read(self, s, wait=True):
+        """Send three READs and ABORT TASK for the third one.
+
+        The disk still has the third READ, so the TMF waits for it
+        (MGMT_REQ_QUEUED). If wait is set, return the ITTs of the
+        responses in the order they arrive.
+        """
+        itts = [s.send_command(read10(lba, 1), read_len=512)
+                for lba in range(3)]
+        tmf_itt = s._next_itt()
+        bhs = s._bhs(OP_TMF_REQ, 0x80 | TMF_ABORT_TASK, tmf_itt,
+                     immediate=True)
+        bhs[8:16] = encode_lun(1)
+        struct.pack_into(">I", bhs, 20, itts[2])
+        s.send_pdu(bhs)
+        if not wait:
+            return None
+        order = []
+        while len(order) < 4:
+            pdu = s.recv_pdu()
+            self.assertIn(pdu.opcode, (OP_SCSI_RSP, OP_TMF_RSP))
+            s._update_statsn(pdu)
+            order.append(pdu.u32(16))
+        self.assertLess(order.index(itts[2]), order.index(tmf_itt), order)
+        return order
+
+    def test_abort_task_then_disconnect(self):
+        # The TMF kept a reference to the connection, so the connection
+        # and its session were never freed.
+        s = self.session()
+        self.abort_third_read(s)
+        s.close()
+        self.assertConnectionsFreed()
+
+    def test_disconnect_before_aborted_command_completes(self):
+        # The response to the TMF is not sent: the connection is closed.
+        s = self.session()
+        self.abort_third_read(s, wait=False)
+        time.sleep(0.5)
+        s.close()
+        self.assertConnectionsFreed()
+
+    def test_receive_buffer_of_abort_task_reused(self):
+        # The receive buffer of the TMF kept the "in SCSI" flag. When it
+        # was used again for a WRITE whose RDMA READ failed, tgtd
+        # completed a command that it never queued and crashed.
+        s = self.session()
+        self.abort_third_read(s)
+        # The buffer of the TMF was posted again last. After NR_RX - 1
+        # more PDUs, the next one goes to it.
+        for _ in range(self.NR_RX - 1):
+            s.nop()
+        itt = s._next_itt()
+        bhs = s._bhs(OP_SCSI_CMD, FLAG_F | FLAG_W | ATTR_SIMPLE, itt)
+        bhs[8:16] = encode_lun(1)
+        struct.pack_into(">I", bhs, 20, 512)
+        cdb = write10(10, 1)
+        bhs[32:32 + len(cdb)] = cdb
+        # A wrong rkey: the RDMA READ of the data fails.
+        try:
+            s.send_pdu(bhs, iser_hdr=iser_header(s.buf_rkey ^ 0x5a5a,
+                                                 s.buf_addr))
+        except ConnectionDown:
+            pass
+        s.close()
+        time.sleep(1)
+        self.assertIsNone(self.tgtd.proc.poll(), "tgtd died")
+        self.assertConnectionsFreed()
 
 
 if __name__ == "__main__":
