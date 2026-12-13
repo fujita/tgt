@@ -747,26 +747,23 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 			goto fail;
 	}
 
-	if (backing && !path) {
-		lu->attrs.removable = 1;
-		lu->attrs.online    = 0;
-	}
-
-	if (backing && path) {
-		adm_err = tgt_device_path_update(target, lu, path);
-		if (adm_err)
-			goto fail_lu_init;
-	}
-
-	/* LUN 0 is not removable, so it has a medium without a path. */
 	if (!backing) {
+		/* LUN 0 is not removable, so it has a medium without a path. */
 		adm_err = lu_medium_load(lu, NULL);
 		if (adm_err)
 			goto fail_lu_init;
+	} else if (path) {
+		adm_err = lu_medium_load(lu, path);
+		if (adm_err)
+			goto fail_lu_init;
+		adm_err = lu->dev_type_template.lu_online(lu);
+		if (adm_err)
+			goto fail_lu_init;
+	} else {
+		/* Without a path, the logical unit starts with no medium. */
+		lu->attrs.removable = 1;
+		lu->attrs.online = 0;
 	}
-
-	if (tgt_drivers[target->lid]->lu_create)
-		tgt_drivers[target->lid]->lu_create(lu);
 
 	list_for_each_entry(pos, &target->device_list, device_siblings) {
 		if (lu->lun < pos->lun)
@@ -787,9 +784,6 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 		list_add(&itn_lu->itn_itl_info_siblings,
 			 &itn->itn_itl_info_list);
 	}
-
-	if (backing && !path)
-		lu->dev_type_template.lu_offline(lu);
 
 	dprintf("Add a logical unit %" PRIu64 " to the target %d\n", lun, tid);
 out:

@@ -23,8 +23,6 @@ struct tgt_driver {
 	int (*portal_create)(char *);
 	int (*portal_destroy)(char *);
 
-	int (*lu_create)(struct scsi_lu *);
-
 	tgtadm_err (*update)(int, int, int ,uint64_t, uint64_t, uint32_t, char *);
 	tgtadm_err (*show)(int, int, uint64_t, uint32_t, uint64_t, struct concat_buf *);
 	tgtadm_err (*stat)(int, int, uint64_t, uint32_t, uint64_t, struct concat_buf *);
