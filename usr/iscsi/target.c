@@ -489,6 +489,15 @@ static int iscsi_session_param_supported(struct iscsi_target *target, int idx,
 	case ISCSI_PARAM_OFMARKER_EN:
 		/* Markers are not implemented. */
 		return !val;
+	case ISCSI_PARAM_INITIAL_R2T_EN:
+		/* iSER takes no unsolicited Data-Out PDUs. */
+		return !target->rdma || val;
+	case ISCSI_PARAM_IMM_DATA_EN:
+		/* iSER takes no immediate data. */
+		return !target->rdma || !val;
+	case ISCSI_PARAM_MAXCONNECTIONS:
+		/* iSER has one connection per session. */
+		return !target->rdma || val == 1;
 	default:
 		return 1;
 	}

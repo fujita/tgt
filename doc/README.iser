@@ -213,7 +213,12 @@ RDMA-RD), which is not supported by the existing tgt backing stores.
 The RDMA-only mode is achieved by setting:
        target->session_param[ISCSI_PARAM_INITIAL_R2T_EN].val = 1;
        target->session_param[ISCSI_PARAM_IMM_DATA_EN].val = 0;
-which is hardcoded in iser_target_create().
+which is hardcoded in iser_target_create(). tgtd ignores
+InitialR2T=No and ImmediateData=Yes for an iSER target, so tgtadm and
+targets.conf cannot change them.
+
+An iSER session has one connection. tgtd also ignores MaxConnections
+other than 1 for an iSER target.
 
 
 2.5.  Padding

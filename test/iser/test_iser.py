@@ -36,7 +36,7 @@ ADDR = os.environ.get("TGT_ISER_ADDR", "192.168.77.1")
 ISER_PORT = 3260
 
 DISK = "iqn.2026-12.org.tgt.test:iser-disk"
-DISK_UNSOL = "iqn.2026-12.org.tgt.test:iser-disk-unsol"
+DISK_UNSUPPORTED = "iqn.2026-12.org.tgt.test:iser-disk-unsupported"
 DISK_NOIMM = "iqn.2026-12.org.tgt.test:iser-disk-noimm"
 
 BLOCK = 512
@@ -48,6 +48,17 @@ WRITE_AREA = 4096
 MAX_BLOCKS = 1024
 
 FILL = 0xa5
+
+# Values of features that tgtd does not implement over iSER, and the
+# values that tgtd uses instead.
+UNSUPPORTED = [("InitialR2T", "No"), ("ImmediateData", "Yes"),
+               ("MaxConnections", "2"), ("DataPDUInOrder", "No"),
+               ("ErrorRecoveryLevel", "2"), ("IFMarker", "Yes"),
+               ("OFMarker", "Yes")]
+SUPPORTED = {"InitialR2T": "Yes", "ImmediateData": "No",
+             "MaxConnections": "1", "DataPDUInOrder": "Yes",
+             "ErrorRecoveryLevel": "0", "IFMarker": "No",
+             "OFMarker": "No"}
 
 
 def block_of(lba):
@@ -70,6 +81,16 @@ def iscsiadm(*args, check=True):
     if check and r.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd)} failed: {r.stdout}{r.stderr}")
     return r
+
+
+def session_sysfs(target):
+    """The sysfs directory of the iSCSI session of the initiator."""
+    for s in os.listdir("/sys/class/iscsi_session"):
+        base = os.path.join("/sys/class/iscsi_session", s)
+        with open(os.path.join(base, "targetname")) as f:
+            if f.read().strip() == target:
+                return base
+    raise RuntimeError(f"no session for {target}")
 
 
 class IserTgtd(Tgtd):
@@ -208,22 +229,24 @@ class DiskTest(IserTestCase):
 
     @classmethod
     def setup_targets(cls, tgtd):
-        for tid, name in ((1, DISK), (2, DISK_UNSOL), (3, DISK_NOIMM)):
+        for tid, name in ((1, DISK), (2, DISK_UNSUPPORTED), (3, DISK_NOIMM)):
             img = tgtd.path(f"disk{tid}.img")
             make_image(img, BLOCKS * BLOCK, lba_pattern)
             tgtd.new_target(tid, name)
             tgtd.new_lun(tid, 1, img)
-        tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 2,
-                    "--name", "InitialR2T", "--value", "No")
+        # tgtd takes these values but keeps the defaults.
+        for key, value in UNSUPPORTED:
+            tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 2,
+                        "--name", key, "--value", value)
         tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 3,
                     "--name", "ImmediateData", "--value", "No")
         cls.disk = cls.open_lu(DISK)
-        cls.disk_unsol = cls.open_lu(DISK_UNSOL)
+        cls.disk_unsupported = cls.open_lu(DISK_UNSUPPORTED)
         cls.disk_noimm = cls.open_lu(DISK_NOIMM)
 
     @classmethod
     def tearDownClass(cls):
-        for name in ("disk", "disk_unsol", "disk_noimm"):
+        for name in ("disk", "disk_unsupported", "disk_noimm"):
             dev = getattr(cls, name, None)
             if dev:
                 dev.close()
@@ -266,8 +289,8 @@ class DiskTest(IserTestCase):
             res = self.disk.command(read10(0, MAX_BLOCKS),
                                     read_len=MAX_BLOCKS * BLOCK)
             self.assertGood(res)
-            res = self.disk_unsol.command(tur(), read_len=MAX_BLOCKS * BLOCK,
-                                          direct=True)
+            res = self.disk_unsupported.command(
+                tur(), read_len=MAX_BLOCKS * BLOCK, direct=True)
             self.assertGood(res)
             self.assertDirect(res)
             # Today tgtd returns EDTL zero bytes for a command without
@@ -347,11 +370,30 @@ class DiskTest(IserTestCase):
         # InitialR2T=Yes: the target fetches the data with RDMA READ.
         self._large_write(self.disk, 10)
 
-    def test_large_write_unsolicited(self):
-        self._large_write(self.disk_unsol, 11)
+    def test_large_write_unsupported(self):
+        # The Linux initiator offers InitialR2T=No and ImmediateData=Yes,
+        # but the target uses RDMA READ only.
+        self._large_write(self.disk_unsupported, 11)
 
     def test_large_write_no_immediate_data(self):
         self._large_write(self.disk_noimm, 12)
+
+    # Settings for features that tgtd does not implement over iSER
+
+    def test_unsupported_params(self):
+        out = self.tgtd.tgtadm("--op", "show", "--mode", "target",
+                               "--tid", 2)
+        params = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+        for key, value in SUPPORTED.items():
+            with self.subTest(key=key):
+                self.assertEqual(params[key], value)
+        # The Linux initiator offers InitialR2T=No and ImmediateData=Yes.
+        # It shows the values it negotiated in sysfs.
+        sysfs = session_sysfs(DISK_UNSUPPORTED)
+        for attr, value in (("initial_r2t", "1"), ("immediate_data", "0")):
+            with self.subTest(attr=attr):
+                with open(os.path.join(sysfs, attr)) as f:
+                    self.assertEqual(f.read().strip(), value)
 
     def test_write_out_of_range(self):
         res = self.disk.command(write10(BLOCKS - 1, 2),
