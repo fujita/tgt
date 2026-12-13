@@ -20,8 +20,10 @@ DIGESTS = [("HeaderDigest", "CRC32C"), ("DataDigest", "CRC32C")]
 
 # Values of features that tgtd does not implement, and the values that
 # tgtd answers with when the initiator offers them.
-UNSUPPORTED = [("DataPDUInOrder", "No")]
-SUPPORTED = {"DataPDUInOrder": "Yes"}
+UNSUPPORTED = [("DataPDUInOrder", "No"), ("ErrorRecoveryLevel", "2"),
+               ("IFMarker", "Yes"), ("OFMarker", "Yes")]
+SUPPORTED = {"DataPDUInOrder": "Yes", "ErrorRecoveryLevel": "0",
+             "IFMarker": "No", "OFMarker": "No"}
 
 
 class Crc32cTest(unittest.TestCase):
@@ -184,11 +186,27 @@ class IscsiTest(TgtTestCase):
     # Settings for features that tgtd does not implement
 
     def test_unsupported_params(self):
-        # Out of order Data-Out PDUs are not implemented.
+        # Out of order Data-Out PDUs, SNACK and markers are not
+        # implemented. RFC 7143 7.1.5: "When a defined value of
+        # ErrorRecoveryLevel is returned by a responder in a text
+        # negotiation, the responder MUST support the functionality
+        # corresponding to the ErrorRecoveryLevel it is accepting."
+        # RFC 7143 13.25: "When an IFMarker or OFMarker key is
+        # received, a compliant iSCSI implementation SHOULD respond
+        # with the constant "Reject" value.  The implementation MAY
+        # alternatively respond with a "No" value."
         s = self.session(UNSUPPORTED_TARGET, params=UNSUPPORTED)
         for key, value in SUPPORTED.items():
             with self.subTest(key=key):
                 self.assertEqual(s.params.get(key), value)
+
+    def test_unsupported_params_not_offered(self):
+        # The initiator does not offer the marker keys. tgtd keeps the
+        # defaults, so it does not offer them either.
+        s = self.session(UNSUPPORTED_TARGET)
+        for key, value in SUPPORTED.items():
+            with self.subTest(key=key):
+                self.assertEqual(s.params.get(key, value), value)
 
     def test_pad_in_data_digest(self):
         # RFC 7143 13.1: "Padding bytes, when present in a segment

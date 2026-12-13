@@ -253,8 +253,14 @@ IFMarkInt=Reject
 MaxConnections=1
 
 
-tgtd does not support Data-Out PDUs out of order. It ignores
-DataPDUInOrder=No and keeps DataPDUInOrder=Yes.
+tgtd does not support Data-Out PDUs out of order, error recovery
+(SNACK, task reassignment, connection recovery) or markers. It ignores
+these values and keeps the defaults:
+
+  DataPDUInOrder=No
+  ErrorRecoveryLevel other than 0
+  IFMarker=Yes
+  OFMarker=Yes
 
 
 The following is another example to enable header digest:

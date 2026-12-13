@@ -482,6 +482,13 @@ static int iscsi_session_param_supported(struct iscsi_target *target, int idx,
 	case ISCSI_PARAM_PDU_INORDER_EN:
 		/* Data-Out PDUs must come in order. */
 		return val;
+	case ISCSI_PARAM_ERL:
+		/* No SNACK, no task reassignment, no connection recovery. */
+		return !val;
+	case ISCSI_PARAM_IFMARKER_EN:
+	case ISCSI_PARAM_OFMARKER_EN:
+		/* Markers are not implemented. */
+		return !val;
 	default:
 		return 1;
 	}
