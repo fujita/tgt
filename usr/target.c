@@ -562,7 +562,7 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	struct scsi_lu *lu, *pos;
 	struct device_type_template *t;
 	struct backingstore_template *bst;
-	struct it_nexus_lu_info *itn_lu, *itn_lu_pos;
+	struct it_nexus_lu_info *itn_lu, *itn_lu_pos, *itn_lu_next;
 	struct it_nexus *itn;
 	char strflags[128];
 
@@ -703,6 +703,24 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	lu->prgeneration = 0;
 	lu->pr_holder = NULL;
 
+	/*
+	 * Allocate the I_T nexus information for each I_T nexus now, so
+	 * that nothing fails after the logical unit is made visible. They
+	 * are added to the I_T nexuses at that time.
+	 */
+	list_for_each_entry(itn, &target->it_nexus_list, nexus_siblings) {
+		itn_lu = zalloc(sizeof(*itn_lu));
+		if (!itn_lu) {
+			adm_err = TGTADM_NOMEM;
+			goto fail;
+		}
+		itn_lu->lu = lu;
+		itn_lu->itn_id = itn->itn_id;
+		INIT_LIST_HEAD(&itn_lu->pending_ua_sense_list);
+		list_add_tail(&itn_lu->lu_itl_info_siblings,
+			      &lu->lu_itl_info_list);
+	}
+
 	lu->logical_blk_shift = 0;
 	if (blocksize) {
 		unsigned int bsize;
@@ -756,22 +774,15 @@ tgtadm_err tgt_device_create(int tid, int dev_type, uint64_t lun, char *params,
 	}
 	list_add_tail(&lu->device_siblings, &pos->device_siblings);
 
-	list_for_each_entry(itn, &target->it_nexus_list, nexus_siblings) {
-		itn_lu = zalloc(sizeof(*itn_lu));
-		if (!itn_lu)
-			break;
-		itn_lu->lu = lu;
-		itn_lu->itn_id = itn->itn_id;
-		INIT_LIST_HEAD(&itn_lu->pending_ua_sense_list);
+	list_for_each_entry(itn_lu, &lu->lu_itl_info_list,
+			    lu_itl_info_siblings) {
+		itn = it_nexus_lookup(tid, itn_lu->itn_id);
 
 		/* signal LUNs info change thru all LUNs in the nexus */
 		list_for_each_entry(itn_lu_pos, &itn->itn_itl_info_list,
 				    itn_itl_info_siblings)
 			ua_sense_add(itn_lu_pos,
 				     ASC_REPORTED_LUNS_DATA_HAS_CHANGED);
-
-		list_add_tail(&itn_lu->lu_itl_info_siblings,
-			      &lu->lu_itl_info_list);
 
 		list_add(&itn_lu->itn_itl_info_siblings,
 			 &itn->itn_itl_info_list);
@@ -799,6 +810,9 @@ fail_lu_init:
 	if (lu->dev_type_template.lu_exit)
 		lu->dev_type_template.lu_exit(lu);
 fail:
+	list_for_each_entry_safe(itn_lu, itn_lu_next, &lu->lu_itl_info_list,
+				 lu_itl_info_siblings)
+		free(itn_lu);
 	free(lu->bsopts);
 	free(lu);
 	goto out;

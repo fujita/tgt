@@ -881,6 +881,38 @@ class DiskTest(TgtTestCase):
         self.assertGood(res)
         self.assertEqual(res.data, blocks_of(3, 2))
 
+    def test_new_lun_seen_by_sessions(self):
+        """A LU created while sessions are logged in is usable at once."""
+        tid = 16
+        target = "iqn.2026-12.org.tgt.test:disk-new-lun"
+        self.tgtd.new_target(tid, target)
+        self.addCleanup(self.delete_target, tid)
+        img = self.tgtd.path("disk16-1.img")
+        make_image(img, BLOCKS * BLOCK, lba_pattern)
+        self.tgtd.new_lun(tid, 1, img)
+
+        sessions = [self.session(target) for _ in range(2)]
+        for s in sessions:
+            for lun in (0, 1):
+                self.assertCheck(s.command(tur(), lun=lun), UNIT_ATTENTION,
+                                 ASC_POWER_ON_RESET)
+
+        img2 = self.tgtd.path("disk16-2.img")
+        make_image(img2, BLOCKS * BLOCK, lba_pattern)
+        self.tgtd.new_lun(tid, 2, img2)
+
+        for s in sessions:
+            # The LUs that were there report the new LU.
+            for lun in (0, 1):
+                self.assertCheck(s.command(tur(), lun=lun), UNIT_ATTENTION,
+                                 ASC_REPORTED_LUNS_CHANGED,
+                                 ASCQ_REPORTED_LUNS_CHANGED)
+                self.assertGood(s.command(tur(), lun=lun))
+            # The new LU has no Unit Attention and serves I/O.
+            res = s.command(read10(3, 2), lun=2, read_len=2 * BLOCK)
+            self.assertGood(res)
+            self.assertEqual(res.data, blocks_of(3, 2))
+
     def test_removable_off_needs_medium(self):
         """removable=0 fails while the LU has no medium."""
         tid = 13
