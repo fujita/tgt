@@ -136,6 +136,24 @@ class MmcTest(TgtTestCase):
                 self.assertEqual(res.data, blocks_of(3, 2))
                 self.assertNoResidual(res)
 
+    def test_read_out_of_range(self):
+        # MMC-5 6.15.2.4: an LBA beyond the recorded data is LOGICAL
+        # BLOCK ADDRESS OUT OF RANGE.
+        s = self.cd()
+        for lba, count in ((BLOCKS - 1, 2), (BLOCKS, 1), (BLOCKS, 0),
+                           (0xffffffff, 1)):
+            with self.subTest(lba=lba, count=count):
+                res = s.command(read10(lba, count), read_len=count * BLOCK)
+                self.assertCheck(res, ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE)
+        # The last block and a zero length read in range are fine.
+        res = s.command(read10(BLOCKS - 1, 1), read_len=BLOCK)
+        self.assertGood(res)
+        self.assertEqual(res.data, blocks_of(BLOCKS - 1, 1))
+        self.assertGood(s.command(read10(0, 0)))
+        # A read does not change the capacity.
+        res = s.command(read_capacity10(), read_len=8)
+        self.assertEqual(struct.unpack(">II", res.data), (BLOCKS - 1, BLOCK))
+
     def test_read_toc(self):
         s = self.cd()
         res = s.command(read_toc(1024), read_len=1024)

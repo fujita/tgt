@@ -62,20 +62,24 @@ static int mmc_profile(struct scsi_lu *lu)
 
 static int mmc_rw(int host_no, struct scsi_cmd *cmd)
 {
+	uint64_t nr_blocks = cmd->dev->size >> MMC_BLK_SHIFT;
+	uint64_t lba = scsi_rw_offset(cmd->scb);
+	uint32_t length = scsi_rw_count(cmd->scb);
 	int ret;
-	uint64_t end_offset;
-	uint64_t offset, length;
 
-	offset = scsi_rw_offset(cmd->scb);
-	cmd->offset = (offset << MMC_BLK_SHIFT);
+	/*
+	 * MMC-5 6.15.2.4: "If the Logical Block Address is beyond the
+	 * range of recorded data, the Drive shall terminate the command
+	 * with CHECK CONDITION status and SK/ASC/ASCQ values shall be set
+	 * to ILLEGAL REQUEST/LOGICAL BLOCK ADDRESS OUT OF RANGE."
+	 */
+	if (lba >= nr_blocks || length > nr_blocks - lba) {
+		scsi_set_in_resid_by_actual(cmd, 0);
+		sense_data_build(cmd, ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE);
+		return SAM_STAT_CHECK_CONDITION;
+	}
 
-	/* update the size of the device */
-	length = scsi_rw_count(cmd->scb);
-	end_offset = cmd->offset + (length << MMC_BLK_SHIFT);
-
-	if (end_offset > cmd->dev->size)
-		cmd->dev->size = end_offset;
-
+	cmd->offset = lba << MMC_BLK_SHIFT;
 	ret = cmd->dev->bst->bs_cmd_submit(cmd);
 	if (ret) {
 		cmd->offset = 0;
