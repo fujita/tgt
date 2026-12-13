@@ -560,7 +560,6 @@ __attribute__((constructor)) static void bs_rdwr_constructor(void)
 
 	unsigned char mmc_opcodes[] = {
 		ALLOW_MEDIUM_REMOVAL,
-		CLOSE_TRACK,
 		GET_CONFIGURATION,
 		GET_PERFORMACE,
 		INQUIRY,
@@ -588,9 +587,6 @@ __attribute__((constructor)) static void bs_rdwr_constructor(void)
 		SYNCHRONIZE_CACHE,
 		TEST_UNIT_READY,
 		VERIFY_10,
-		WRITE_10,
-		WRITE_12,
-		WRITE_VERIFY,
 	};
 	bs_create_opcode_map(&mmc_bst, mmc_opcodes, ARRAY_SIZE(mmc_opcodes));
 	register_backingstore_template(&mmc_bst);

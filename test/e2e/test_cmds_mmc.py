@@ -72,18 +72,13 @@ NM = cmdtable.NO_MEDIUM
 # "offline", "ejected", "no disc" and "unloaded" no disc is mounted, and
 # the commands in Table 5 report the not ready condition.
 #
-# BUG: GET CONFIGURATION reports the profile of the disc without a
-# disc, though MMC-5 5.1 says "If a device is not ready (i.e., NOT READY
-# response to a TEST UNIT READY command), no Profile shall be current."
-# The table does not show it.
+# The drive is a DVD-ROM drive without write features, so the commands
+# that write a disc fail with INVALID COMMAND OPERATION CODE in every
+# state.
 #
 # BUG: READ BUFFER CAPACITY reports NOT READY without a disc, but MMC-5
 # Table 6 lists it in "Commands that should not report the Not Ready
 # Condition".
-#
-# BUG: RESERVE TRACK fails with INVALID COMMAND OPERATION CODE in every
-# state. mmc.c implements it, but the mmc backing store does not list it
-# in its opcodes.
 #
 # BUG: GET PERFORMANCE with a reserved Tolerance reports NOT READY.
 # SPC-4 4.5.8 says that ILLEGAL REQUEST "Indicates that: ... d) there was
@@ -108,7 +103,7 @@ EXPECTED = {
     "READ(10)":
         (GOOD, NM, NM, NM, NM),
     "WRITE(10)":
-        ("5/30/05", NM, NM, NM, NM),
+        ("5/20/00", "5/20/00", "5/20/00", "5/20/00", "5/20/00"),
     "VERIFY(10)":
         (GOOD, NM, NM, NM, NM),
     "SYNCHRONIZE CACHE":
@@ -121,7 +116,6 @@ EXPECTED = {
         (GOOD, NM, NM, NM, NM),
     "READ TRACK INFORMATION":
         (GOOD, NM, NM, NM, NM),
-    # BUG: not in the opcode list of the backing store
     "RESERVE TRACK":
         ("5/20/00", "5/20/00", "5/20/00", "5/20/00", "5/20/00"),
     "MODE SELECT(10)":
@@ -129,16 +123,16 @@ EXPECTED = {
     "MODE SENSE(10)":
         (GOOD, GOOD, GOOD, GOOD, GOOD),
     "CLOSE TRACK/SESSION":
-        (GOOD, NM, NM, NM, NM),
-    # BUG: "no disc" (Table 6)
+        ("5/20/00", "5/20/00", "5/20/00", "5/20/00", "5/20/00"),
+    # BUG: without a disc (Table 6)
     "READ BUFFER CAPACITY":
-        ("5/30/02", "5/30/02", "5/30/02", NM, "5/30/02"),
+        ("5/30/02", NM, NM, NM, NM),
     "REPORT LUNS":
         (GOOD, GOOD, GOOD, GOOD, GOOD),
     "READ(12)":
         (GOOD, NM, NM, NM, NM),
     "WRITE(12)":
-        ("5/30/05", NM, NM, NM, NM),
+        ("5/20/00", "5/20/00", "5/20/00", "5/20/00", "5/20/00"),
     "GET PERFORMANCE":
         (GOOD, GOOD, GOOD, GOOD, GOOD),
     # BUG: NOT READY for a field in the CDB

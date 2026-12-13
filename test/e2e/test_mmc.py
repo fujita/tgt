@@ -252,6 +252,9 @@ class MmcTest(TgtTestCase):
         self.update(5, "online=0")
         try:
             self.assertNoDisc(s)
+            # MMC-5 5.1: "If a device is not ready ... no Profile shall
+            # be current."
+            self.assertEqual(self.profile(s), PROFILE_NONE)
             self.assertEqual(self.shown_online(5), "No")
         finally:
             self.update(5, "online=1")

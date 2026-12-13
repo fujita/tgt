@@ -49,46 +49,22 @@
 
 #define PROFILE_NO_PROFILE		0x0000
 #define PROFILE_DVD_ROM			0x0010
-#define PROFILE_DVD_PLUS_R		0x001b
 
-struct mmc_info {
-	int current_profile;
-	uint64_t reserve_track_len;
-};
+/*
+ * The drive has a DVD-ROM disc when it is ready. MMC-5 5.1: "If a
+ * device is not ready (i.e., NOT READY response to a TEST UNIT READY
+ * command), no Profile shall be current."
+ */
+static int mmc_profile(struct scsi_lu *lu)
+{
+	return lu->attrs.online ? PROFILE_DVD_ROM : PROFILE_NO_PROFILE;
+}
 
 static int mmc_rw(int host_no, struct scsi_cmd *cmd)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	int ret;
 	uint64_t end_offset;
 	uint64_t offset, length;
-
-	switch (mmc->current_profile) {
-	case PROFILE_DVD_ROM:
-		switch (cmd->scb[0]) {
-		case WRITE_6:
-		case WRITE_10:
-		case WRITE_12:
-		case WRITE_16:
-			scsi_set_in_resid_by_actual(cmd, 0);
-			sense_data_build(cmd, ILLEGAL_REQUEST,
-					 ASC_INCOMPATIBLE_FORMAT);
-			return SAM_STAT_CHECK_CONDITION;
-		}
-		break;
-	case PROFILE_DVD_PLUS_R:
-		switch (cmd->scb[0]) {
-		case READ_6:
-		case READ_10:
-		case READ_12:
-		case READ_16:
-			scsi_set_in_resid_by_actual(cmd, 0);
-			sense_data_build(cmd, ILLEGAL_REQUEST,
-					 ASC_LBA_OUT_OF_RANGE);
-			return SAM_STAT_CHECK_CONDITION;
-		}
-		break;
-	}
 
 	offset = scsi_rw_offset(cmd->scb);
 	cmd->offset = (offset << MMC_BLK_SHIFT);
@@ -103,31 +79,19 @@ static int mmc_rw(int host_no, struct scsi_cmd *cmd)
 	ret = cmd->dev->bst->bs_cmd_submit(cmd);
 	if (ret) {
 		cmd->offset = 0;
-		if (scsi_get_data_dir(cmd) == DATA_WRITE)
-			scsi_set_out_resid_by_actual(cmd, 0);
-		else
-			scsi_set_in_resid_by_actual(cmd, 0);
-
+		scsi_set_in_resid_by_actual(cmd, 0);
 		sense_data_build(cmd, ILLEGAL_REQUEST, ASC_LUN_NOT_SUPPORTED);
 		return SAM_STAT_CHECK_CONDITION;
-	} else {
-		if ((mmc->current_profile == PROFILE_DVD_PLUS_R) &&
-			(mmc->reserve_track_len == (offset + length))) {
-			/* once we close the track it becomes a DVD_ROM */
-			mmc->current_profile = PROFILE_DVD_ROM;
-		}
-		return SAM_STAT_GOOD;
 	}
-	return 0;
+	return SAM_STAT_GOOD;
 }
 
 static int mmc_read_capacity(int host_no, struct scsi_cmd *cmd)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	uint64_t size;
 	uint32_t *data;
 
-	if (mmc->current_profile == PROFILE_NO_PROFILE) {
+	if (mmc_profile(cmd->dev) == PROFILE_NO_PROFILE) {
 		scsi_set_in_resid_by_actual(cmd, 0);
 		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
 		return SAM_STAT_CHECK_CONDITION;
@@ -153,7 +117,6 @@ overflow:
 
 static int mmc_read_toc(int host_no, struct scsi_cmd *cmd)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	uint8_t *data;
 	uint8_t buf[32];
 	int toc_time, toc_format, toc_track;
@@ -165,7 +128,7 @@ static int mmc_read_toc(int host_no, struct scsi_cmd *cmd)
 		return SAM_STAT_CHECK_CONDITION;
 	}
 
-	if (mmc->current_profile == PROFILE_NO_PROFILE) {
+	if (mmc_profile(cmd->dev) == PROFILE_NO_PROFILE) {
 		/* a blank disk has no tracks */
 		scsi_set_in_resid_by_actual(cmd, 0);
 		sense_data_build(cmd, NOT_READY, ASC_INVALID_FIELD_IN_CDB);
@@ -276,22 +239,11 @@ static int mmc_read_toc(int host_no, struct scsi_cmd *cmd)
 	return SAM_STAT_GOOD;
 }
 
-static int mmc_close_track(int host_no, struct scsi_cmd *cmd)
-{
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-
-	/* once we close the track it becomes a DVD_ROM */
-	mmc->current_profile = PROFILE_DVD_ROM;
-
-	return SAM_STAT_GOOD;
-}
-
 static int mmc_read_disc_information(int host_no, struct scsi_cmd *cmd)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	unsigned char buf[34];
 
-	if (mmc->current_profile == PROFILE_NO_PROFILE) {
+	if (mmc_profile(cmd->dev) == PROFILE_NO_PROFILE) {
 		scsi_set_in_resid_by_actual(cmd, 0);
 		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
 		return SAM_STAT_CHECK_CONDITION;
@@ -299,7 +251,7 @@ static int mmc_read_disc_information(int host_no, struct scsi_cmd *cmd)
 
 	memset(buf, 0, sizeof(buf));
 
-	switch (mmc->current_profile) {
+	switch (mmc_profile(cmd->dev)) {
 	case PROFILE_DVD_ROM:
 		/* disk information length */
 		buf[0] = 0x00;
@@ -373,75 +325,6 @@ static int mmc_read_disc_information(int host_no, struct scsi_cmd *cmd)
 		buf[33] = 0;
 
 		break;
-	case PROFILE_DVD_PLUS_R:
-		/* disk information length */
-		buf[0] = 0x00;
-		buf[1] = 0x20;
-
-		/* erasable:0 state of last session:empty disc status:empty */
-		buf[2] = 0;
-
-		/* number of first track on disk */
-		buf[3] = 1;
-
-		/* number of sessions LSB */
-		buf[4] = 1;
-
-		/* first track in last session LSB */
-		buf[5] = 1;
-
-		/* last track in last session LSB */
-		buf[6] = 1;
-
-		/* did_v:0 dbc_v:0 uru:0 dac_v:1 dbit:0 bg format:0 */
-		buf[7] = 0x10;
-
-		/* disc type */
-		buf[8] = 0;
-
-		/* number of sessions MSB */
-		buf[9] = 0;
-
-		/* first track in last session MSB */
-		buf[10] = 0;
-
-		/* last track in last session MSB */
-		buf[11] = 0;
-
-		/* disc identification */
-		buf[12] = 0;
-		buf[13] = 0;
-		buf[14] = 0;
-		buf[15] = 0;
-
-		/* last session lead-in start address */
-		buf[16] = 0;
-		buf[17] = 0;
-		buf[18] = 0;
-		buf[19] = 0;
-
-		/* last possible lead-out start address */
-		buf[20] = 0x00;
-		buf[21] = 0x23;
-		buf[22] = 0x05;
-		buf[23] = 0x40;
-
-		/* disc bar code */
-		buf[24] = 0;
-		buf[25] = 0;
-		buf[26] = 0;
-		buf[27] = 0;
-		buf[28] = 0;
-		buf[29] = 0;
-		buf[30] = 0;
-		buf[31] = 0;
-
-		/* disc application code */
-		buf[32] = 0;
-
-		/* number of opc tables */
-		buf[33] = 0;
-		break;
 	default:
 		/* we do not understand/support this command for this profile */
 		scsi_set_in_resid_by_actual(cmd, 0);
@@ -456,32 +339,12 @@ static int mmc_read_disc_information(int host_no, struct scsi_cmd *cmd)
 
 static void profile_dvd_rom(struct scsi_cmd *cmd, char *data)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-
 	/* profile number */
 	*data++ = 0;
 	*data++ = 0x10;
 
 	/* current ? */
-	if (mmc->current_profile == PROFILE_DVD_ROM)
-		*data++ = 0x01;
-	else
-		*data++ = 0;
-
-	/* reserved */
-	*data++ = 0;
-}
-
-static void profile_dvd_plus_r(struct scsi_cmd *cmd, char *data)
-{
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-
-	/* profile number */
-	*data++ = 0;
-	*data++ = 0x1b;
-
-	/* current ? */
-	if (mmc->current_profile == PROFILE_DVD_PLUS_R)
+	if (mmc_profile(cmd->dev) == PROFILE_DVD_ROM)
 		*data++ = 0x01;
 	else
 		*data++ = 0;
@@ -496,7 +359,6 @@ struct profile_descriptor {
 };
 struct profile_descriptor profiles[] = {
 	{PROFILE_DVD_ROM,	profile_dvd_rom},
-	{PROFILE_DVD_PLUS_R,	profile_dvd_plus_r},
 	{0, NULL}
 };
 
@@ -511,19 +373,6 @@ struct profile_descriptor profiles[] = {
  * FEATURE_POWER_MANAGEMENT
  * FEATURE_TIMEOUT
  * FEATURE_REAL_TIME_STREAMING
- *
- * these features are mandatory for profile DVD+R
- * FEATURE_PROFILE_LIST
- * FEATURE_CORE
- * FEATURE_MORHPING
- * FEATURE_REMOVABLE_MEDIUM
- * FEATURE_RANDOM_READABLE
- * FEATURE_DVD_READ
- * FEATURE_DVD_PLUS_R
- * FEATURE_POWER_MANAGEMENT
- * FEATURE_TIMEOUT
- * FEATURE_REAL_TIME_STREAMING
- * FEATURE_DCBS
  *
  * additional features
  * FEATURE_MULIT_READ
@@ -630,11 +479,10 @@ static char *feature_removable_medium(struct scsi_cmd *cmd, char *data,
 static char *feature_random_readable(struct scsi_cmd *cmd, char *data,
 				     int only_current)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	int is_current;
 
 	/* this feature is only current in DVD_ROM */
-	switch (mmc->current_profile) {
+	switch (mmc_profile(cmd->dev)) {
 	case PROFILE_DVD_ROM:
 		is_current = 1;
 		break;
@@ -680,11 +528,10 @@ static char *feature_random_readable(struct scsi_cmd *cmd, char *data,
 static char *feature_dvd_read(struct scsi_cmd *cmd, char *data,
 			      int only_current)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	int is_current;
 
 	/* this feature is only current in DVD_ROM */
-	switch (mmc->current_profile) {
+	switch (mmc_profile(cmd->dev)) {
 	case PROFILE_DVD_ROM:
 		is_current = 1;
 		break;
@@ -745,11 +592,10 @@ static char *feature_timeout(struct scsi_cmd *cmd, char *data, int only_current)
 static char *feature_real_time_streaming(struct scsi_cmd *cmd, char *data,
 					 int only_current)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	int is_current;
 
 	/* this feature is only current in DVD_ROM */
-	switch (mmc->current_profile) {
+	switch (mmc_profile(cmd->dev)) {
 	case PROFILE_DVD_ROM:
 		is_current = 1;
 		break;
@@ -775,48 +621,6 @@ static char *feature_real_time_streaming(struct scsi_cmd *cmd, char *data,
 
 	/* flags */
 	*data++ = 0x1f;
-
-	/* reserved */
-	*data++ = 0;
-	*data++ = 0;
-	*data++ = 0;
-
-	return data;
-}
-
-static char *feature_dvd_plus_r(struct scsi_cmd *cmd, char *data,
-				int only_current)
-{
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-	int is_current;
-
-	/* this feature is only current in DVD+R */
-	switch (mmc->current_profile) {
-	case PROFILE_DVD_PLUS_R:
-		is_current = 1;
-		break;
-	default:
-		is_current = 0;
-	}
-
-	if (only_current && !is_current)
-		return data;
-
-	/* feature code */
-	*data++ = 0;
-	*data++ = 0x2b;
-
-	/* version 0 */
-	*data = 0;
-	if (is_current)
-		*data |= 0x01;
-	data++;
-
-	/* additional length */
-	*data++ = 4;
-
-	/* we support WRITE of DVD+R when profile is DVD+R*/
-	*data++ = 0x01;
 
 	/* reserved */
 	*data++ = 0;
@@ -869,57 +673,6 @@ static char *feature_multi_read(struct scsi_cmd *cmd, char *data,
 	return data;
 }
 
-static char *feature_dcbs(struct scsi_cmd *cmd, char *data, int only_current)
-{
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-	int is_current;
-
-	/* this feature is only current in DVD+R */
-	switch (mmc->current_profile) {
-	case PROFILE_DVD_PLUS_R:
-		is_current = 1;
-		break;
-	default:
-		is_current = 0;
-	}
-
-	if (only_current && !is_current)
-		return data;
-
-	/* feature code */
-	*data++ = 0x01;
-	*data++ = 0x0a;
-
-	/* version 0 */
-	*data = 0;
-	if (is_current)
-		*data |= 0x01;
-	data++;
-
-	/* additional length : 12 */
-	*data++ = 0x0c;
-
-	/* DCB entry 0 */
-	*data++ = 0x46;
-	*data++ = 0x44;
-	*data++ = 0x43;
-	*data++ = 0x00;
-
-	/* DCB entry 1 */
-	*data++ = 0x53;
-	*data++ = 0x44;
-	*data++ = 0x43;
-	*data++ = 0x00;
-
-	/* DCB entry 2 */
-	*data++ = 0x54;
-	*data++ = 0x4f;
-	*data++ = 0x43;
-	*data++ = 0x00;
-
-	return data;
-}
-
 #define FEATURE_PROFILE_LIST		0x0000
 #define FEATURE_CORE			0x0001
 #define FEATURE_MORHPING		0x0002
@@ -927,12 +680,10 @@ static char *feature_dcbs(struct scsi_cmd *cmd, char *data, int only_current)
 #define FEATURE_RANDOM_READABLE		0x0010
 #define FEATURE_MULTI_READ		0x001d
 #define FEATURE_DVD_READ		0x001f
-#define FEATURE_DVD_PLUS_R		0x002b
 #define FEATURE_POWER_MANAGEMENT	0x0100
 #define FEATURE_TIMEOUT			0x0105
 #define FEATURE_REAL_TIME_STREAMING	0x0107
 #define FEATURE_LUN_SERIAL_NO		0x0108
-#define FEATURE_DCBS			0x010a
 struct feature_descriptor {
 	int feature;
 	char *(*func)(struct scsi_cmd *cmd, char *data, int only_current);
@@ -946,18 +697,15 @@ struct feature_descriptor features[] = {
 	{FEATURE_RANDOM_READABLE,	feature_random_readable},
 	{FEATURE_MULTI_READ,		feature_multi_read},
 	{FEATURE_DVD_READ,		feature_dvd_read},
-	{FEATURE_DVD_PLUS_R,		feature_dvd_plus_r},
 	{FEATURE_POWER_MANAGEMENT,	feature_power_management},
 	{FEATURE_TIMEOUT,		feature_timeout},
 	{FEATURE_REAL_TIME_STREAMING,	feature_real_time_streaming},
 	{FEATURE_LUN_SERIAL_NO,		feature_lun_serial_no},
-	{FEATURE_DCBS,			feature_dcbs},
 	{0, NULL},
 };
 
 static int mmc_get_configuration(int host_no, struct scsi_cmd *cmd)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	char *data;
 	char buf[1024];
 	int rt, start;
@@ -978,8 +726,8 @@ static int mmc_get_configuration(int host_no, struct scsi_cmd *cmd)
 	*data++ = 0;
 	*data++ = 0;
 	/* current profile */
-	*data++ = (mmc->current_profile >> 8) & 0xff;
-	*data++ = mmc->current_profile & 0xff;
+	*data++ = (mmc_profile(cmd->dev) >> 8) & 0xff;
+	*data++ = mmc_profile(cmd->dev) & 0xff;
 
 	/* add the features */
 	for (f = features; f->func; f++) {
@@ -1013,81 +761,9 @@ static int mmc_get_configuration(int host_no, struct scsi_cmd *cmd)
 static unsigned char *track_type_lba(struct scsi_cmd *cmd, unsigned char *data,
 				     unsigned int lba)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	unsigned long tmp;
 
-	switch (mmc->current_profile) {
-	case PROFILE_DVD_PLUS_R:
-		/* track number LSB */
-		*data++ = 1;
-
-		/* session number LSB */
-		*data++ = 1;
-
-		/* reserved */
-		*data++ = 0;
-
-		/* damage:0 copy:0 track_mode:DVD+R */
-		*data++ = 0x07;
-
-		/* rt:0 blank:1 packet/inc:0 fp:0 data mode:1 */
-		*data++ = 0x41;
-
-		/* lra_v:0 nwa_v:1 */
-		*data++ = 0x01;
-
-		/* track start address */
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-
-		/* next writeable address */
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-
-		/* free blocks */
-		*data++ = 0x00;
-		*data++ = 0x23;
-		*data++ = 0x05;
-		*data++ = 0x40;
-
-		/* blocking factor */
-		*data++ = 0x00;
-		*data++ = 0x00;
-		*data++ = 0x00;
-		*data++ = 0x10;
-
-		/* track size */
-		*data++ = 0x00;
-		*data++ = 0x23;
-		*data++ = 0x05;
-		*data++ = 0x40;
-
-		/* last recorded address */
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-
-		/* track number MSB */
-		*data++ = 0;
-
-		/* session number MSB */
-		*data++ = 0;
-
-		/* reserved */
-		data += 2;
-
-		/* read compat lba */
-		*data++ = 0x00;
-		*data++ = 0x04;
-		*data++ = 0x0d;
-		*data++ = 0x0e;
-
-		return data;
+	switch (mmc_profile(cmd->dev)) {
 	case PROFILE_DVD_ROM:
 		/* track number LSB */
 		*data++ = 1;
@@ -1166,88 +842,9 @@ static unsigned char *track_type_lba(struct scsi_cmd *cmd, unsigned char *data,
 static unsigned char *track_type_track(struct scsi_cmd *cmd,
 				       unsigned char *data, unsigned int lba)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	unsigned long tmp;
 
-	switch (mmc->current_profile) {
-	case PROFILE_DVD_PLUS_R:
-		if (!lba) {
-			scsi_set_in_resid_by_actual(cmd, 0);
-			sense_data_build(cmd, NOT_READY,
-					 ASC_INVALID_FIELD_IN_CDB);
-			return NULL;
-		}
-
-		/* track number LSB */
-		*data++ = 1;
-
-		/* session number LSB */
-		*data++ = 1;
-
-		/* reserved */
-		*data++ = 0;
-
-		/* damage:0 copy:0 track_mode:DVD+R */
-		*data++ = 0x07;
-
-		/* rt:0 blank:1 packet/inc:0 fp:0 data mode:1 */
-		*data++ = 0x41;
-
-		/* lra_v:0 nwa_v:1 */
-		*data++ = 0x01;
-
-		/* track start address */
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-
-		/* next writeable address */
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-
-		/* free blocks */
-		*data++ = 0x00;
-		*data++ = 0x23;
-		*data++ = 0x05;
-		*data++ = 0x40;
-
-		/* blocking factor */
-		*data++ = 0x00;
-		*data++ = 0x00;
-		*data++ = 0x00;
-		*data++ = 0x10;
-
-		/* track size */
-		*data++ = 0x00;
-		*data++ = 0x23;
-		*data++ = 0x05;
-		*data++ = 0x40;
-
-		/* last recorded address */
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-
-		/* track number MSB */
-		*data++ = 0;
-
-		/* session number MSB */
-		*data++ = 0;
-
-		/* reserved */
-		data += 2;
-
-		/* read compat lba */
-		*data++ = 0x00;
-		*data++ = 0x04;
-		*data++ = 0x0d;
-		*data++ = 0x0e;
-
-		return data;
+	switch (mmc_profile(cmd->dev)) {
 	case PROFILE_DVD_ROM:
 		/* we only have one track */
 		if (lba != 1) {
@@ -1348,14 +945,13 @@ struct track_type track_types[] = {
 
 static int mmc_read_track_information(int host_no, struct scsi_cmd *cmd)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	struct track_type *t;
 	unsigned char *data;
 	unsigned char buf[4096];
 	int type;
 	int lba;
 
-	if (mmc->current_profile == PROFILE_NO_PROFILE) {
+	if (mmc_profile(cmd->dev) == PROFILE_NO_PROFILE) {
 		scsi_set_in_resid_by_actual(cmd, 0);
 		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
 		return SAM_STAT_CHECK_CONDITION;
@@ -1398,15 +994,7 @@ static int mmc_read_track_information(int host_no, struct scsi_cmd *cmd)
 
 static int mmc_read_buffer_capacity(int host_no, struct scsi_cmd *cmd)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-	int blocks;
-	unsigned char buf[12];
-	long tmp;
-
-	memset(buf, 0, sizeof(buf));
-	blocks = cmd->scb[1]&0x01;
-
-	switch (mmc->current_profile) {
+	switch (mmc_profile(cmd->dev)) {
 	case PROFILE_NO_PROFILE:
 		scsi_set_in_resid_by_actual(cmd, 0);
 		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
@@ -1415,35 +1003,6 @@ static int mmc_read_buffer_capacity(int host_no, struct scsi_cmd *cmd)
 		scsi_set_in_resid_by_actual(cmd, 0);
 		sense_data_build(cmd, ILLEGAL_REQUEST, ASC_IMCOMPATIBLE_FORMAT);
 		return SAM_STAT_CHECK_CONDITION;
-	case PROFILE_DVD_PLUS_R:
-		/* data length */
-		buf[0] = 0x00;
-		buf[1] = 0x0a;
-
-		/* 4096 blocks */
-		tmp = 0x1000;
-		if (!blocks) {
-			/* convert to bytes */
-			tmp <<= MMC_BLK_SHIFT;
-		}
-
-		/* length of buffer */
-		buf[4] = (tmp >> 24) & 0xff;
-		buf[5] = (tmp >> 16) & 0xff;
-		buf[6] = (tmp >> 8) & 0xff;
-		buf[7] = tmp & 0xff;
-
-		/* available length of buffer (always half) */
-		tmp = tmp >> 1;
-		buf[8]  = (tmp >> 24) & 0xff;
-		buf[9]  = (tmp >> 16) & 0xff;
-		buf[10] = (tmp >> 8) & 0xff;
-		buf[11] = tmp & 0xff;
-
-		memcpy(scsi_get_in_buffer(cmd), buf,
-		       min(scsi_get_in_edtl(cmd), (uint32_t) sizeof(buf)));
-		scsi_set_in_resid_by_actual(cmd, buf[1] + 2);
-		return SAM_STAT_GOOD;
 	}
 
 	scsi_set_in_resid_by_actual(cmd, 0);
@@ -1453,9 +1012,7 @@ static int mmc_read_buffer_capacity(int host_no, struct scsi_cmd *cmd)
 
 static int mmc_synchronize_cache(int host_no, struct scsi_cmd *cmd)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-
-	if (mmc->current_profile == PROFILE_NO_PROFILE) {
+	if (mmc_profile(cmd->dev) == PROFILE_NO_PROFILE) {
 		scsi_set_in_resid_by_actual(cmd, 0);
 		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
 		return SAM_STAT_CHECK_CONDITION;
@@ -1469,14 +1026,12 @@ static unsigned char *perf_type_write_speed(struct scsi_cmd *cmd,
 					    unsigned int type,
 					    unsigned int data_type)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-
 	/* write/except */
 	*data++ = 0x00;
 
 	data += 3;
 
-	switch (mmc->current_profile) {
+	switch (mmc_profile(cmd->dev)) {
 	case PROFILE_NO_PROFILE:
 		/* descriptor 0 */
 		/* wrcc:CLV rdd:0 exact:0 mrw:0 */
@@ -1527,34 +1082,6 @@ static unsigned char *perf_type_write_speed(struct scsi_cmd *cmd,
 		*data++ = 0x00;
 		*data++ = 0x05;
 		*data++ = 0x69;
-
-		return data;
-		break;
-	case PROFILE_DVD_PLUS_R:
-		/* descriptor 0 */
-		/* wrcc:CLV rdd:0 exact:0 mrw:1 */
-		*data++ = 0x01;
-
-		/* reserved */
-		data += 3;
-
-		/* end lba */
-		*data++ = 0x00;
-		*data++ = 0x23;
-		*data++ = 0x05;
-		*data++ = 0x3f;
-
-		/* read speed */
-		*data++ = 0x00;
-		*data++ = 0x00;
-		*data++ = 0x0c;
-		*data++ = 0xfc;
-
-		/* write speed */
-		*data++ = 0x00;
-		*data++ = 0x00;
-		*data++ = 0x0c;
-		*data++ = 0xfc;
 
 		return data;
 		break;
@@ -1624,7 +1151,6 @@ static unsigned char *perf_type_perf_data(struct scsi_cmd *cmd,
 					  unsigned int type,
 					  unsigned int data_type)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	int tolerance;
 	int write_flag;
 	int except;
@@ -1681,7 +1207,7 @@ static unsigned char *perf_type_perf_data(struct scsi_cmd *cmd,
 	*data++ = 0xa4;
 
 	/* end lba */
-	switch (mmc->current_profile) {
+	switch (mmc_profile(cmd->dev)) {
 	case PROFILE_DVD_ROM:
 		tmp = (cmd->dev->size >> MMC_BLK_SHIFT) - 1;
 		break;
@@ -1775,16 +1301,12 @@ static int mmc_set_streaming(int host_no, struct scsi_cmd *cmd)
 
 #define DVD_FORMAT_PHYS_INFO		0x00
 #define DVD_FORMAT_DVD_COPYRIGHT_INFO	0x01
-#define DVD_FORMAT_ADIP_INFO		0x11
 #define DVD_FORMAT_DVD_STRUCTURE_LIST	0xff
 
 static unsigned char *dvd_format_phys_info(struct scsi_cmd *cmd,
 					   unsigned char *data, int format,
 					   int layer, int write_header)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-	unsigned char *old_data;
-
 	if (write_header) {
 		*data++ = DVD_FORMAT_PHYS_INFO;
 		*data++ = 0x40;
@@ -1800,7 +1322,7 @@ static unsigned char *dvd_format_phys_info(struct scsi_cmd *cmd,
 		return NULL;
 	}
 
-	switch (mmc->current_profile) {
+	switch (mmc_profile(cmd->dev)) {
 	case PROFILE_DVD_ROM:
 		/* book type DVD-ROM, part version */
 		*data++ = 0x01;
@@ -1839,191 +1361,11 @@ static unsigned char *dvd_format_phys_info(struct scsi_cmd *cmd,
 		/* just leave the media specific area as 0 */
 		data += 2031;
 		break;
-	case PROFILE_DVD_PLUS_R:
-		/* book type DVD+R, part version */
-		*data++ = 0xa1;
-
-		/* disk size 120mm, maximum rate nof specified */
-		*data++ = 0x0f;
-
-		/* num layers:1  layer type:recordable */
-		*data++ = 0x02;
-
-		/* linear density: track density: */
-		*data++ = 0x00;
-
-		*data++ = 0;
-
-		/* starting physical sector number of data area */
-		*data++ = 3;
-		*data++ = 0;
-		*data++ = 0;
-
-		*data++ = 0;
-
-		/* end physical sector number of data area */
-		*data++ = 0x26;
-		*data++ = 0x05;
-		*data++ = 0x3f;
-
-		*data++ = 0;
-
-		/* end physical sector number in layer 0 */
-		*data++ = 0;
-		*data++ = 0;
-		*data++ = 0;
-
-		/* bca */
-		*data++ = 0;
-
-
-		/* data, copied from a blank disk */
-		/* not in t.10 spec */
-		old_data = data;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-		*data++ = 0x00; *data++ = 0x00; *data++ = 0x00;
-
-		data = old_data + 2031;
-
-		break;
 	default:
 		scsi_set_in_resid_by_actual(cmd, 0);
 		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
 		return NULL;
 	}
-
-	return data;
-}
-
-static unsigned char *dvd_format_adip_info(struct scsi_cmd *cmd,
-					   unsigned char *data, int format,
-					   int layer, int write_header)
-{
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-
-	if (write_header) {
-		*data++ = DVD_FORMAT_ADIP_INFO;
-		switch (mmc->current_profile) {
-		case PROFILE_DVD_PLUS_R:
-			*data++ = 0x40;	/* readable */
-			break;
-		default:
-			*data++ = 0;
-		}
-		*data++ = 0x01;
-		*data++ = 0x02;	/* 0x100 bytes data, 2 reserved bytes */
-		return data;
-	}
-
-	switch (mmc->current_profile) {
-	case PROFILE_DVD_PLUS_R:
-		break;
-	default:
-		scsi_set_in_resid_by_actual(cmd, 0);
-		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
-		return NULL;
-	}
-
-	/* adip information */
-	/* adip for DVD+R not in t.10 mmc spec, */
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
-	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;	*data++ = 0x00;
 
 	return data;
 }
@@ -2075,7 +1417,6 @@ struct dvd_format {
 struct dvd_format dvd_formats[] = {
 	{DVD_FORMAT_PHYS_INFO,		dvd_format_phys_info},
 	{DVD_FORMAT_DVD_COPYRIGHT_INFO,	dvd_format_copyright_info},
-	{DVD_FORMAT_ADIP_INFO,		dvd_format_adip_info},
 	{DVD_FORMAT_DVD_STRUCTURE_LIST, dvd_format_dvd_structure_list},
 	{0, NULL}
 };
@@ -2103,14 +1444,13 @@ static unsigned char *dvd_format_dvd_structure_list(struct scsi_cmd *cmd,
 
 static int mmc_read_dvd_structure(int host_no, struct scsi_cmd *cmd)
 {
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
 	long address;
 	int format, layer;
 	unsigned char *data;
 	unsigned char buf[4096];
 	struct dvd_format *f;
 
-	if (mmc->current_profile == PROFILE_NO_PROFILE) {
+	if (mmc_profile(cmd->dev) == PROFILE_NO_PROFILE) {
 		scsi_set_in_resid_by_actual(cmd, 0);
 		sense_data_build(cmd, NOT_READY, ASC_MEDIUM_NOT_PRESENT);
 		return SAM_STAT_CHECK_CONDITION;
@@ -2151,21 +1491,6 @@ static int mmc_read_dvd_structure(int host_no, struct scsi_cmd *cmd)
 	scsi_set_in_resid_by_actual(cmd, 0);
 	sense_data_build(cmd, NOT_READY, ASC_INVALID_FIELD_IN_CDB);
 	return SAM_STAT_CHECK_CONDITION;
-}
-
-static int mmc_reserve_track(int host_no, struct scsi_cmd *cmd)
-{
-	struct mmc_info *mmc = dtype_priv(cmd->dev);
-	uint64_t tmp;
-
-	tmp = cmd->scb[5];
-	tmp = (tmp << 8) | cmd->scb[6];
-	tmp = (tmp << 8) | cmd->scb[7];
-	tmp = (tmp << 8) | cmd->scb[8];
-
-	mmc->reserve_track_len = tmp;
-
-	return SAM_STAT_GOOD;
 }
 
 static int mmc_mode_select(int host_no, struct scsi_cmd *cmd)
@@ -2253,19 +1578,6 @@ static tgtadm_err mmc_lu_init(struct scsi_lu *lu)
  * Called when a new disc is put in, after the backing store opened it.
  * An empty disc is a blank DVD+R.
  */
-static tgtadm_err mmc_lu_online(struct scsi_lu *lu)
-{
-	struct mmc_info *mmc = dtype_priv(lu);
-
-	mmc->reserve_track_len = 0;
-	if (lu->size)
-		mmc->current_profile = PROFILE_DVD_ROM;
-	else
-		mmc->current_profile = PROFILE_DVD_PLUS_R;
-
-	return spc_lu_online(lu);
-}
-
 /*
  * MMC-5 table 6, "Commands that should not report the Not Ready
  * Condition". MAINTENANCE IN in SPC_NO_MEDIUM_OPS has the opcode of
@@ -2281,10 +1593,9 @@ static const uint8_t mmc_no_medium_ops[] = {
 static struct device_type_template mmc_template = {
 	.type		= TYPE_MMC,
 	.bs_name	= "mmc",
-	.lu_datasize	= sizeof(struct mmc_info),
 	.lu_init	= mmc_lu_init,
 	.lu_config	= spc_lu_config,
-	.lu_online	= mmc_lu_online,
+	.lu_online	= spc_lu_online,
 	.lu_offline	= spc_lu_offline,
 	.lu_exit	= spc_lu_exit,
 	.no_medium_ops	= mmc_no_medium_ops,
@@ -2339,7 +1650,7 @@ static struct device_type_template mmc_template = {
 
 		{mmc_rw},
 		{spc_illegal_op,},
-		{mmc_rw},
+		{spc_illegal_op,},
 		{spc_illegal_op,},
 		{spc_illegal_op,},
 		{spc_illegal_op,},
@@ -2388,7 +1699,7 @@ static struct device_type_template mmc_template = {
 		{spc_illegal_op,},
 		{mmc_read_disc_information,},
 		{mmc_read_track_information,},
-		{mmc_reserve_track,},
+		{spc_illegal_op,},
 		{spc_illegal_op,},
 		{mmc_mode_select,},
 		{spc_illegal_op,},
@@ -2397,7 +1708,7 @@ static struct device_type_template mmc_template = {
 		{spc_illegal_op,},
 		{spc_illegal_op,},
 		{mmc_mode_sense,},
-		{mmc_close_track,},
+		{spc_illegal_op,},
 		{mmc_read_buffer_capacity,},
 		{spc_illegal_op,},
 		{spc_illegal_op,},
@@ -2417,7 +1728,7 @@ static struct device_type_template mmc_template = {
 
 		{mmc_rw},
 		{spc_illegal_op,},
-		{mmc_rw},
+		{spc_illegal_op,},
 		{spc_illegal_op,},
 		{mmc_get_performance,},
 		{mmc_read_dvd_structure,},
