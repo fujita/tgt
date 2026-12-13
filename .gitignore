@@ -36,4 +36,5 @@ cscope.*
 
 # tests
 test/unit/unittest
+test/iser/iser_raw
 __pycache__/
