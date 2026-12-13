@@ -1299,8 +1299,12 @@ static void iser_conn_force_close(struct iscsi_connection *iscsi_conn)
 
 	eprintf("conn:%p\n", &conn->h);
 	conn->h.closed = 1;
+	/*
+	 * Do not drop a reference here. The references are dropped when
+	 * the posted WRs are flushed, when the commands complete and at
+	 * TIMEWAIT_EXIT. The last one frees the connection.
+	 */
 	iser_conn_close(conn);
-	iser_conn_put(conn);
 }
 
 /*

@@ -446,17 +446,14 @@ class DiskTest(IserTestCase):
         self.assertEqual(errors, [])
 
 
-class TmfTest(IserTestCase):
-    """Task management functions, sent by the iSER initiator of the tests.
+class SlowDiskTestCase(IserTestCase):
+    """Tests that use the iSER initiator of the tests and a slow LU.
 
     The LU passes the commands to the slow disk of the VM, which does one
-    I/O a second, so a command can be aborted while the disk has it.
+    I/O a second, so a test can act while the disk has a command.
     """
 
     SLOW = "iqn.2026-12.org.tgt.test:iser-slow"
-    # The receive buffers that tgtd posts for a connection after login:
-    # 3 * MaxQueueCmd (128) + 10. See iser_login_complete().
-    NR_RX = 3 * 128 + 10
 
     @classmethod
     def setup_targets(cls, tgtd):
@@ -484,6 +481,14 @@ class TmfTest(IserTestCase):
         while self.connections() and time.monotonic() < deadline:
             time.sleep(0.5)
         self.assertEqual(self.connections(), "")
+
+
+class TmfTest(SlowDiskTestCase):
+    """Task management functions, sent by the iSER initiator of the tests."""
+
+    # The receive buffers that tgtd posts for a connection after login:
+    # 3 * MaxQueueCmd (128) + 10. See iser_login_complete().
+    NR_RX = 3 * 128 + 10
 
     def abort_third_read(self, s, wait=True):
         """Send three READs and ABORT TASK for the third one.
@@ -553,6 +558,33 @@ class TmfTest(IserTestCase):
         time.sleep(1)
         self.assertIsNone(self.tgtd.proc.poll(), "tgtd died")
         self.assertConnectionsFreed()
+
+
+class ConnectionDeleteTest(SlowDiskTestCase):
+    """tgtadm deletes a connection."""
+
+    def test_delete_connection_during_command(self):
+        # tgtd dropped a reference to the connection that it never took,
+        # so it freed the connection while the disk still had the READ.
+        s = self.session()
+        # The disk completes the first READs at once, but not the third.
+        for lba in range(3):
+            s.send_command(read10(lba, 1), read_len=512)
+        time.sleep(0.5)
+        words = self.connections().split()
+        sid = words[words.index("Session:") + 1]
+        cid = words[words.index("Connection:") + 1]
+        self.tgtd.tgtadm("--op", "delete", "--mode", "conn", "--tid", 1,
+                         "--sid", sid, "--cid", cid)
+        # The RDMA CM reports TIMEWAIT_EXIT only after the initiator
+        # closes its side. Close it now, so that TIMEWAIT_EXIT comes
+        # before the disk completes the third READ.
+        s.close()
+        # Wait for the disk to complete the third READ.
+        time.sleep(3)
+        self.assertIsNone(self.tgtd.proc.poll(), "tgtd died")
+        self.assertConnectionsFreed()
+        self.assertEqual(self.session().command(tur()).status, 0)
 
 
 if __name__ == "__main__":
