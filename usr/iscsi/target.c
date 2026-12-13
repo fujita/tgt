@@ -475,6 +475,18 @@ int iscsi_target_create(struct target *t)
 	return 0;
 }
 
+static int iscsi_session_param_supported(struct iscsi_target *target, int idx,
+					 unsigned int val)
+{
+	switch (idx) {
+	case ISCSI_PARAM_PDU_INORDER_EN:
+		/* Data-Out PDUs must come in order. */
+		return val;
+	default:
+		return 1;
+	}
+}
+
 static int iscsi_session_param_update(struct iscsi_target* target, int idx, char *str)
 {
 	int err;
@@ -487,6 +499,14 @@ static int iscsi_session_param_update(struct iscsi_target* target, int idx, char
 	err = param_check_val(session_keys, idx, &val);
 	if (err < 0)
 		return err;
+
+	/*
+	 * Silently ignore values for features that tgtd does not
+	 * implement, so that the target keeps the default.  This is
+	 * not an error: existing configuration files must still load.
+	 */
+	if (!iscsi_session_param_supported(target, idx, val))
+		return 0;
 
 	target->session_param[idx].val = val;
 

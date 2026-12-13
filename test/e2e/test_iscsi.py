@@ -11,11 +11,17 @@ from initiator import *
 from scsi import *
 
 TARGET = "iqn.2026-12.org.tgt.test:iscsi"
+UNSUPPORTED_TARGET = "iqn.2026-12.org.tgt.test:unsupported"
 
 BLOCK = 512
 BLOCKS = 2048                   # 1 MiB
 
 DIGESTS = [("HeaderDigest", "CRC32C"), ("DataDigest", "CRC32C")]
+
+# Values of features that tgtd does not implement, and the values that
+# tgtd answers with when the initiator offers them.
+UNSUPPORTED = [("DataPDUInOrder", "No")]
+SUPPORTED = {"DataPDUInOrder": "Yes"}
 
 
 class Crc32cTest(unittest.TestCase):
@@ -40,13 +46,15 @@ class IscsiTest(TgtTestCase):
         make_image(img, BLOCKS * BLOCK, lba_pattern)
         tgtd.new_target(1, TARGET)
         tgtd.new_lun(1, 1, img)
+        # tgtd does not implement these, so it takes the values but
+        # keeps the defaults.
+        tgtd.new_target(2, UNSUPPORTED_TARGET)
+        for key, value in UNSUPPORTED:
+            tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 2,
+                        "--name", key, "--value", value)
         for key, _ in DIGESTS:
             tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 1,
                         "--name", key, "--value", "None,CRC32C")
-        # Data-Out PDUs out of order are allowed only when both sides
-        # say No.
-        tgtd.tgtadm("--op", "update", "--mode", "target", "--tid", 1,
-                    "--name", "DataPDUInOrder", "--value", "No")
 
     def disk(self, params=None):
         """A logged in session, with the power on Unit Attention cleared."""
@@ -120,8 +128,8 @@ class IscsiTest(TgtTestCase):
 
     # Padding after a received data segment
 
-    def write_out_of_order(self, s, lba, data, segments, pad=b"\xff" * 3,
-                           data_digest=None):
+    def write_segments(self, s, lba, data, segments, pad=b"\xff" * 3,
+                       data_digest=None):
         """WRITE data with Data-Out PDUs for the given segments.
 
         segments is a list of (offset, length), sent in that order after
@@ -169,20 +177,18 @@ class IscsiTest(TgtTestCase):
         # buffer for the write.
         s = self.disk()
         data = bytes((i * 3) & 0x7f for i in range(BLOCK))
-        res = self.write_out_of_order(s, 1500, data, [(0, 511), (511, 1)])
+        res = self.write_segments(s, 1500, data, [(0, 511), (511, 1)])
         self.assertGood(res)
         self.check_written(s, 1500, data)
 
-    def test_pad_out_of_order(self):
-        # The padding of the second Data-Out PDU is where the first one
-        # wrote byte 3.
-        s = self.disk(params=[("DataPDUInOrder", "No")])
-        self.assertEqual(s.params.get("DataPDUInOrder"), "No")
-        data = bytes((i * 5) & 0x7f for i in range(BLOCK))
-        res = self.write_out_of_order(s, 1501, data,
-                                      [(3, BLOCK - 3), (0, 3)])
-        self.assertGood(res)
-        self.check_written(s, 1501, data)
+    # Settings for features that tgtd does not implement
+
+    def test_unsupported_params(self):
+        # Out of order Data-Out PDUs are not implemented.
+        s = self.session(UNSUPPORTED_TARGET, params=UNSUPPORTED)
+        for key, value in SUPPORTED.items():
+            with self.subTest(key=key):
+                self.assertEqual(s.params.get(key), value)
 
     def test_pad_in_data_digest(self):
         # RFC 7143 13.1: "Padding bytes, when present in a segment
@@ -190,7 +196,7 @@ class IscsiTest(TgtTestCase):
         # CRC." The padding here is not 0.
         s = self.digest_session()
         data = bytes((i * 7) & 0x7f for i in range(BLOCK))
-        res = self.write_out_of_order(
+        res = self.write_segments(
             s, 1502, data, [(0, 511), (511, 1)],
             data_digest=lambda seg, pad: crc32c(seg + pad))
         self.assertGood(res)
@@ -202,7 +208,7 @@ class IscsiTest(TgtTestCase):
         s = self.digest_session()
         data = bytes(BLOCK)
         with self.assertRaises(EOFError):
-            self.write_out_of_order(
+            self.write_segments(
                 s, 1503, data, [(0, 511), (511, 1)],
                 data_digest=lambda seg, pad: crc32c(seg + bytes(len(pad))))
 

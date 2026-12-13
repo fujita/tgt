@@ -253,6 +253,10 @@ IFMarkInt=Reject
 MaxConnections=1
 
 
+tgtd does not support Data-Out PDUs out of order. It ignores
+DataPDUInOrder=No and keeps DataPDUInOrder=Yes.
+
+
 The following is another example to enable header digest:
 
 host:~/tgt# ./usr/tgtadm --lld iscsi --mode target --op update --tid 1 --name HeaderDigest --value CRC32C
