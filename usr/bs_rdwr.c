@@ -473,10 +473,28 @@ static struct backingstore_template rdwr_bst = {
 	.bs_thin_provisioning	= true,
 };
 
+/* The image of a DVD-ROM disc. A disc without data is not valid. */
+static tgtadm_err bs_mmc_create(struct scsi_lu *lu, struct bs_data *bsd,
+				char *bsopts, struct bs_open_info *oinfo)
+{
+	tgtadm_err adm_err;
+
+	adm_err = bs_rdwr_create(lu, bsd, bsopts, oinfo);
+	if (adm_err)
+		return adm_err;
+
+	if (!oinfo->size) {
+		eprintf("%s is empty\n", bsd->path);
+		bs_rdwr_destroy(lu, bsd);
+		return TGTADM_INVALID_REQUEST;
+	}
+	return TGTADM_SUCCESS;
+}
+
 static struct backingstore_template mmc_bst = {
 	.bs_name		= "mmc",
 	.bs_datasize		= sizeof(struct bs_rdwr_info),
-	.bs_create		= bs_rdwr_create,
+	.bs_create		= bs_mmc_create,
 	.bs_destroy		= bs_rdwr_destroy,
 	.bs_cmd_submit		= bs_thread_cmd_submit,
 	.bs_oflags_supported    = O_SYNC | O_DIRECT,

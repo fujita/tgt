@@ -90,68 +90,68 @@ NM = cmdtable.NO_MEDIUM
 # an illegal parameter in the CDB".
 EXPECTED = {
     "TEST UNIT READY":
-        (GOOD, GOOD, NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     "REQUEST SENSE":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "INQUIRY":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "START STOP UNIT start":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "START STOP UNIT eject":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "START STOP UNIT load":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "PREVENT ALLOW MEDIUM REMOVAL":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "READ CAPACITY":
-        (GOOD, GOOD, NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     "READ(10)":
-        (GOOD, "5/21/00", NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     "WRITE(10)":
-        ("5/30/05", GOOD, NM, NM, NM, NM),
+        ("5/30/05", NM, NM, NM, NM),
     "VERIFY(10)":
-        (GOOD, GOOD, NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     "SYNCHRONIZE CACHE":
-        (GOOD, GOOD, NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     "READ TOC/PMA/ATIP":
-        (GOOD, GOOD, NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     "GET CONFIGURATION":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "READ DISC INFORMATION":
-        (GOOD, GOOD, NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     "READ TRACK INFORMATION":
-        (GOOD, GOOD, NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     # BUG: not in the opcode list of the backing store
     "RESERVE TRACK":
-        ("5/20/00", "5/20/00", "5/20/00", "5/20/00", "5/20/00", "5/20/00"),
+        ("5/20/00", "5/20/00", "5/20/00", "5/20/00", "5/20/00"),
     "MODE SELECT(10)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "MODE SENSE(10)":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "CLOSE TRACK/SESSION":
-        (GOOD, GOOD, NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     # BUG: "no disc" (Table 6)
     "READ BUFFER CAPACITY":
-        ("5/30/02", GOOD, "5/30/02", "5/30/02", NM, "5/30/02"),
+        ("5/30/02", "5/30/02", "5/30/02", NM, "5/30/02"),
     "REPORT LUNS":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "READ(12)":
-        (GOOD, "5/21/00", NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     "WRITE(12)":
-        ("5/30/05", GOOD, NM, NM, NM, NM),
+        ("5/30/05", NM, NM, NM, NM),
     "GET PERFORMANCE":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     # BUG: NOT READY for a field in the CDB
     "GET PERFORMANCE reserved tolerance":
-        ("2/24/00", "2/24/00", "2/24/00", "2/24/00", "2/24/00", "2/24/00"),
+        ("2/24/00", "2/24/00", "2/24/00", "2/24/00", "2/24/00"),
     "GET PERFORMANCE write speed":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
     "READ DISC STRUCTURE":
-        (GOOD, GOOD, NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     "SET STREAMING":
-        (GOOD, GOOD, NM, NM, NM, NM),
+        (GOOD, NM, NM, NM, NM),
     "SET CD SPEED":
-        (GOOD, GOOD, GOOD, GOOD, GOOD, GOOD),
+        (GOOD, GOOD, GOOD, GOOD, GOOD),
 }
 
 
@@ -161,8 +161,6 @@ class MmcCommandsTest(cmdtable.CommandTableTest):
     STATES = (
         # A CD created with an image that has data: a DVD-ROM.
         "disc",
-        # A CD created with an empty image: a blank DVD+R.
-        "blank",
         # The disc, made offline with online=0: the tray is open.
         "offline",
         # The disc after START STOP UNIT ejected it: the tray is open.
@@ -204,8 +202,7 @@ class MmcCommandsTest(cmdtable.CommandTableTest):
         if state == "no disc":
             self.tgtd.tgtadm(*lu)
             return
-        size = 0 if state == "blank" else 16 * BLOCK
-        self.tgtd.tgtadm(*lu, "-b", self.new_image(size))
+        self.tgtd.tgtadm(*lu, "-b", self.new_image(16 * BLOCK))
         if state in ("offline", "unloaded"):
             self.update("online=0")
 
