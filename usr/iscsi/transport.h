@@ -27,7 +27,13 @@ struct iscsi_transport {
 	void (*ep_write_end)(struct iscsi_connection *conn);
 	int (*ep_rdma_read)(struct iscsi_connection *conn);
 	int (*ep_rdma_write)(struct iscsi_connection *conn);
-	size_t (*ep_close)(struct iscsi_connection *conn);
+	/*
+	 * Close the connection. It is taken off its session before this
+	 * returns, unless one of its commands is still in the SCSI layer.
+	 * In that case, it stays on its session until the command
+	 * completes.
+	 */
+	void (*ep_close)(struct iscsi_connection *conn);
 	void (*ep_force_close)(struct iscsi_connection *conn);
 	void (*ep_release)(struct iscsi_connection *conn);
 

@@ -39,6 +39,7 @@
 
 static void iscsi_tcp_event_handler(int fd, int events, void *data);
 static void iscsi_tcp_release(struct iscsi_connection *conn);
+static void iscsi_tcp_conn_close(struct iscsi_connection *conn);
 static struct iscsi_task *iscsi_tcp_alloc_task(struct iscsi_connection *conn,
 						size_t ext_len);
 static void iscsi_tcp_free_task(struct iscsi_task *task);
@@ -108,7 +109,7 @@ static void iscsi_tcp_nop_work_handler(void *data)
 		if (tcp_conn->nop_inflight_count > tcp_conn->nop_count) {
 			eprintf("tcp connection timed out after %d failed " \
 				"NOP-OUT\n", tcp_conn->nop_count);
-			conn_close(&tcp_conn->iscsi_conn);
+			iscsi_tcp_conn_close(&tcp_conn->iscsi_conn);
 			/* cant/shouldnt delete tcp_conn from within the loop */
 			break;
 		}
@@ -285,7 +286,7 @@ static void iscsi_tcp_event_handler(int fd, int events, void *data)
 
 	if (conn->state == STATE_CLOSE) {
 		dprintf("connection closed %p\n", conn);
-		conn_close(conn);
+		iscsi_tcp_conn_close(conn);
 	}
 }
 
@@ -524,14 +525,118 @@ static void iscsi_tcp_write_end(struct iscsi_connection *conn)
 	setsockopt(tcp_conn->fd, SOL_TCP, TCP_CORK, &opt, sizeof(opt));
 }
 
-static size_t iscsi_tcp_close(struct iscsi_connection *conn)
+static void iscsi_tcp_conn_close(struct iscsi_connection *conn)
 {
 	struct iscsi_tcp_connection *tcp_conn = TCP_CONN(conn);
+	struct iscsi_task *task, *tmp;
+
+	if (conn->closed) {
+		eprintf("already closed %p %u\n", conn, conn->refcount);
+		return;
+	}
+
+	conn->closed = 1;
 
 	tgt_event_del(tcp_conn->fd);
 	conn->state = STATE_CLOSE;
 	tcp_conn->nop_interval = 0;
-	return 0;
+	dprintf("connection closed, %p %u\n", conn, conn->refcount);
+
+	/* may not have been in FFP yet */
+	if (!conn->session)
+		goto done;
+
+	dprintf("session %p %d\n", conn->session, conn->session->refcount);
+
+	/*
+	 * We just closed the ep so we are not going to send/recv anything.
+	 * Just free these up since they are not going to complete.
+	 */
+	list_for_each_entry_safe(task, tmp, &conn->session->pending_cmd_list,
+				 c_list) {
+		if (task->conn != conn)
+			continue;
+
+		eprintf("Forcing release of pending task %p %" PRIx64 "\n",
+			task, task->tag);
+		list_del(&task->c_list);
+		iscsi_free_task(task);
+	}
+
+	if (conn->tx_task) {
+		dprintf("Add current tx task to the tx list for removal "
+			"%p %" PRIx64 "\n",
+			conn->tx_task, conn->tx_task->tag);
+		list_add(&conn->tx_task->c_list, &conn->tx_clist);
+		conn->tx_task = NULL;
+	}
+
+	list_for_each_entry_safe(task, tmp, &conn->tx_clist, c_list) {
+		uint8_t op;
+
+		op = task->req.opcode & ISCSI_OPCODE_MASK;
+
+		eprintf("Forcing release of tx task %p %" PRIx64 " %x\n",
+			task, task->tag, op);
+		switch (op) {
+		case ISCSI_OP_SCSI_CMD:
+			/*
+			 * We can't call iscsi_free_cmd_task for a
+			 * command waiting for SCSI_DATA_OUT. There
+			 * would be a better way to see
+			 * task->scmd.c_target though.
+			 */
+			if (task->scmd.c_target)
+				iscsi_free_cmd_task(task);
+			else
+				iscsi_free_task(task);
+			break;
+		case ISCSI_OP_NOOP_IN:
+			/* NOOP_IN req is allocated within iscsi_tcp
+			 * by a direct call to the transport
+			 * allocation routine, unaccounted in the
+			 * connection refcount and not added to
+			 * task_list, hence it should be freed when
+			 * it's done by a similar direct call.
+			 *
+			 * We're overprotective here by checking tp's
+			 * free_task pointer, avoiding interference
+			 * with iser (I'm unsure if it's relevant
+			 * though).
+			 */
+			if (task->conn->tp->free_task)
+				task->conn->tp->free_task(task);
+			break;
+		case ISCSI_OP_NOOP_OUT:
+		case ISCSI_OP_LOGOUT:
+		case ISCSI_OP_SCSI_TMFUNC:
+			iscsi_free_task(task);
+			break;
+		default:
+			eprintf("%x\n", op);
+			break;
+		}
+	}
+
+	if (conn->rx_task) {
+		eprintf("Forcing release of rx task %p %" PRIx64 "\n",
+			conn->rx_task, conn->rx_task->tag);
+		iscsi_free_task(conn->rx_task);
+	}
+	conn->rx_task = NULL;
+
+	/* cleaning up commands waiting for SCSI_DATA_OUT */
+	list_for_each_entry_safe(task, tmp, &conn->task_list, c_siblings) {
+		/*
+		 * This task is in SCSI. We need to wait for I/O
+		 * completion.
+		 */
+		if (task_in_scsi(task))
+			continue;
+		iscsi_free_task(task);
+	}
+done:
+	conn_put(conn);
 }
 
 static void iscsi_tcp_release(struct iscsi_connection *conn)
@@ -664,7 +769,7 @@ static struct iscsi_transport iscsi_tcp = {
 	.ep_read		= iscsi_tcp_read,
 	.ep_write_begin		= iscsi_tcp_write_begin,
 	.ep_write_end		= iscsi_tcp_write_end,
-	.ep_close		= iscsi_tcp_close,
+	.ep_close		= iscsi_tcp_conn_close,
 	.ep_force_close		= iscsi_tcp_conn_force_close,
 	.ep_release		= iscsi_tcp_release,
 	.ep_show		= iscsi_tcp_show,

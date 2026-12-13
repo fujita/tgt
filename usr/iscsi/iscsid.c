@@ -280,7 +280,7 @@ static void login_security_done(struct iscsi_connection *conn)
 			session_get(session);
 			list_for_each_entry_safe(ent, next, &session->conn_list,
 						 clist) {
-				conn_close(ent);
+				ent->tp->ep_close(ent);
 			}
 			session_put(session);
 
