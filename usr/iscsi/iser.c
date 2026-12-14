@@ -2505,52 +2505,18 @@ out:
 
 static int iser_data_out_rx(struct iser_task *dout_task)
 {
-	struct iser_conn *conn = dout_task->conn;
-	struct iscsi_session *session = conn->h.session;
 	struct iscsi_data *req_bhs =
 	    (struct iscsi_data *) dout_task->pdu.bhs;
-	struct iser_task *task;
-	int err = 0;
 
-	list_for_each_entry(task, &session->cmd_list, session_list) {
-		if (task->tag == req_bhs->itt)
-			goto found;
-	}
+	/*
+	 * An iSER session always has InitialR2T=Yes and ImmediateData=No
+	 * (iscsi_session_param_supported()), and solicited data is read
+	 * with RDMA READ. So the initiator never sends a Data-Out PDU.
+	 */
+	eprintf("conn:%p Data-Out itt:0x%x offset:%u dlength:%u\n",
+		&dout_task->conn->h, be32_to_cpu(req_bhs->itt),
+		be32_to_cpu(req_bhs->offset), ntoh24(req_bhs->dlength));
 	return -EINVAL;
-
-found:
-	iser_task_add_out_pdu_buf(task, &dout_task->pdu.membuf,
-				  be32_to_cpu(req_bhs->offset));
-	list_add_tail(&dout_task->dout_task_list, &task->dout_task_list);
-
-	/* ToDo: BUG!!! add an indication that it's data-out task so that
-		it can be released when the buffer is released */
-
-	task->unsol_remains -= ntoh24(req_bhs->dlength);
-
-	dprintf("task:%p tag:0x%04"PRIx64 ", dout taskptr:%p out_len:%d "
-		"uns_rem:%d rdma_rd_rem:%d expcmdsn:0x%x\n",
-		task, task->tag, dout_task, task->out_len,
-		task->unsol_remains, task->rdma_rd_remains,
-		session->exp_cmd_sn);
-
-	/* ToDo: look at the task counters !!! */
-	if (req_bhs->ttt == cpu_to_be32(ISCSI_RESERVED_TAG)) {
-		if (req_bhs->flags & ISCSI_FLAG_CMD_FINAL) {
-			if (!task_pending(task)) {
-				/* ToDo: this condition is weird ... */
-				if (task->rdma_rd_remains == 0 && task->unsol_remains == 0)
-					schedule_task_iosubmit(task, conn);
-			}
-		}
-	} else {
-		if (!(req_bhs->flags & ISCSI_FLAG_CMD_FINAL))
-			return err;
-
-		if (task->rdma_rd_remains == 0 && task->unsol_remains == 0)
-			schedule_task_iosubmit(task, conn);
-	}
-	return err;
 }
 
 /* usually rx_task is passed directly from the rx handler,

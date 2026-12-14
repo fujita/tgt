@@ -775,8 +775,14 @@ class RawPduTestCase(IserTestCase):
         return bhs
 
     def assertClosed(self, s):
-        with self.assertRaises(ConnectionDown):
-            s.recv_pdu()
+        # recv_pdu() skips the NOP-In that tgtd sends every 5 seconds.
+        # Wait less than that, so the test ends if the connection stays.
+        saved, s.timeout_ms = s.timeout_ms, 3000
+        try:
+            with self.assertRaises(ConnectionDown):
+                s.recv_pdu()
+        finally:
+            s.timeout_ms = saved
         self.assertIsNone(self.tgtd.proc.poll(), "tgtd died")
         self.assertEqual(self.session().nop(b"ping"), b"ping")
 
@@ -847,13 +853,8 @@ class EarlyMessageTest(RawPduTestCase):
         self.assertClosed(s)
 
 
-class AhsTest(RawPduTestCase):
-    """The iSER code does not support an AHS, so tgtd closes the
-    connection.
-
-    tgtd moved the data segment of a receive buffer by the length of
-    each AHS received in it, and never moved it back.
-    """
+class RawLuTestCase(RawPduTestCase):
+    """RawPduTestCase with a disk LU."""
 
     @classmethod
     def setup_targets(cls, tgtd):
@@ -881,6 +882,16 @@ class AhsTest(RawPduTestCase):
                  s.buf_rkey if flags & FLAG_R else 0,
                  s.buf_addr if flags & FLAG_R else 0)
         s.send_pdu(bhs, ahs=ahs, iser_hdr=iser_header(*stags))
+        return struct.unpack_from(">I", bhs, 16)[0]
+
+
+class AhsTest(RawLuTestCase):
+    """The iSER code does not support an AHS, so tgtd closes the
+    connection.
+
+    tgtd moved the data segment of a receive buffer by the length of
+    each AHS received in it, and never moved it back.
+    """
 
     def test_login_with_ahs(self):
         # The keys were read 4 bytes too late from the next login PDU in
@@ -913,6 +924,39 @@ class AhsTest(RawPduTestCase):
     def test_bidi_without_ahs(self):
         s = self.ready_session()
         self.send_command(s, inquiry(96), FLAG_R | FLAG_W, 512)
+        self.assertClosed(s)
+
+
+class DataOutTest(RawLuTestCase):
+    """An iSER session has InitialR2T=Yes and ImmediateData=No, and the
+    target reads solicited data with RDMA READ. So a Data-Out PDU is
+    never valid, and tgtd closes the connection.
+
+    tgtd added the data of a Data-Out PDU to the command without any
+    check. The command could wait forever and keep its RDMA buffer, and
+    the data written to the LU could come from other PDUs.
+    """
+
+    def pending_write(self, s):
+        # Skip a CmdSN, so the WRITE waits for it.
+        s.cmdsn += 1
+        return self.send_command(s, write10(0, 1), FLAG_W, BLOCK)
+
+    def test_data_out(self):
+        s = self.ready_session()
+        itt = self.pending_write(s)
+        s.send_data_out(itt, bytes(BLOCK), 0)
+        self.assertClosed(s)
+
+    def test_data_out_without_data(self):
+        s = self.ready_session()
+        itt = self.pending_write(s)
+        s.send_data_out(itt, b"", 0)
+        self.assertClosed(s)
+
+    def test_data_out_unknown_itt(self):
+        s = self.ready_session()
+        s.send_data_out(0x1234, bytes(BLOCK), 0)
         self.assertClosed(s)
 
 
