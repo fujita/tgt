@@ -229,12 +229,15 @@ struct iser_conn {
 
 	enum iser_login_phase login_phase;
 
+	/* A message received before the connection was established. */
+	struct iser_work_req *early_rxd;
+	uint32_t early_rx_len;
+
 	/* login phase resources, freed at full-feature */
 	int login_res_alloc;
 	void *login_task_pool;
 	void *login_data_pool;
 	struct ibv_mr *login_data_mr;
-	struct iser_task *login_rx_task;
 	struct iser_task *login_tx_task;
 
 	/* list of all iser conns */

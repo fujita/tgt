@@ -2,7 +2,7 @@
 /*
  * A raw iSER connection for the tests, driven by iser_initiator.py.
  *
- *   iser_raw ADDR PORT
+ *   iser_raw ADDR PORT [early]
  *
  * It opens one RDMA connection (RC QP) to ADDR:PORT and then reads
  * requests on stdin and writes the replies on stdout. The Python side
@@ -18,6 +18,16 @@
  *   'W' payload: u64 offset, the bytes.     reply: status
  *   'G' payload: u64 offset, u32 length.    reply: status, the bytes
  *   'I' no payload.                         reply: u64 addr, u32 rkey
+ *   'E' no payload.                         reply: status
+ *
+ * With "early", the QP is not created on the rdma_cm_id, so the
+ * connection is not completed when iser_raw replies at the start. The
+ * QP can send, but the RTU is not sent and the target side of the
+ * connection is not established yet. 'E' calls rdma_establish(), which
+ * sends the RTU. This lets a test send a message before the target
+ * gets RDMA_CM_EVENT_ESTABLISHED. rxe does not report
+ * IB_EVENT_COMM_EST, so the target is not established by the message
+ * itself.
  *
  * The bytes of 'W' and 'G' are in a buffer registered for remote read
  * and write. Its address and rkey ('I') go into the iSER header, so
@@ -54,6 +64,7 @@ static struct rdma_event_channel *ech;
 static struct rdma_cm_id *id;
 static struct ibv_pd *pd;
 static struct ibv_cq *cq;
+static struct ibv_qp *qp;
 static uint8_t *recv_buf, *send_buf, *data_buf;
 static struct ibv_mr *recv_mr, *send_mr, *data_mr;
 static int down;
@@ -122,7 +133,7 @@ static void post_recv(int i)
 		.num_sge = 1,
 	}, *bad;
 
-	if (ibv_post_recv(id->qp, &wr, &bad))
+	if (ibv_post_recv(qp, &wr, &bad))
 		die("ibv_post_recv");
 }
 
@@ -211,7 +222,7 @@ static void do_send(uint32_t len)
 		reply(ST_DOWN, NULL, 0);
 		return;
 	}
-	if (ibv_post_send(id->qp, &wr, &bad)) {
+	if (ibv_post_send(qp, &wr, &bad)) {
 		reply(ST_DOWN, NULL, 0);
 		return;
 	}
@@ -275,7 +286,18 @@ static void wait_event(enum rdma_cm_event_type want)
 	rdma_ack_cm_event(ev);
 }
 
-static void connect_to(const char *addr, const char *port)
+static void modify_qp(enum ibv_qp_state state)
+{
+	struct ibv_qp_attr attr = { .qp_state = state };
+	int mask;
+
+	if (rdma_init_qp_attr(id, &attr, &mask))
+		die("rdma_init_qp_attr");
+	if (ibv_modify_qp(qp, &attr, mask))
+		die("ibv_modify_qp");
+}
+
+static void connect_to(const char *addr, const char *port, int early)
 {
 	struct addrinfo *ai;
 	struct ibv_qp_init_attr qa = {
@@ -318,8 +340,17 @@ static void connect_to(const char *addr, const char *port)
 		die("ibv_create_cq");
 	qa.send_cq = cq;
 	qa.recv_cq = cq;
-	if (rdma_create_qp(id, pd, &qa))
-		die("rdma_create_qp");
+	if (early) {
+		qp = ibv_create_qp(pd, &qa);
+		if (!qp)
+			die("ibv_create_qp");
+		modify_qp(IBV_QPS_INIT);
+		cp.qp_num = qp->qp_num;
+	} else {
+		if (rdma_create_qp(id, pd, &qa))
+			die("rdma_create_qp");
+		qp = id->qp;
+	}
 
 	recv_buf = calloc(NR_RECV, RECV_SIZE);
 	send_buf = calloc(1, SEND_SIZE);
@@ -340,7 +371,13 @@ static void connect_to(const char *addr, const char *port)
 
 	if (rdma_connect(id, &cp))
 		die("rdma_connect");
-	wait_event(RDMA_CM_EVENT_ESTABLISHED);
+	if (early) {
+		wait_event(RDMA_CM_EVENT_CONNECT_RESPONSE);
+		modify_qp(IBV_QPS_RTR);
+		modify_qp(IBV_QPS_RTS);
+	} else {
+		wait_event(RDMA_CM_EVENT_ESTABLISHED);
+	}
 
 	/* From here on, CM events are polled without blocking. */
 	if (fcntl(ech->fd, F_SETFL, fcntl(ech->fd, F_GETFL) | O_NONBLOCK))
@@ -351,11 +388,11 @@ int main(int argc, char **argv)
 {
 	static uint8_t req[SEND_SIZE + 16];
 
-	if (argc != 3) {
-		fprintf(stderr, "usage: iser_raw ADDR PORT\n");
+	if (argc != 3 && !(argc == 4 && !strcmp(argv[3], "early"))) {
+		fprintf(stderr, "usage: iser_raw ADDR PORT [early]\n");
 		return 2;
 	}
-	connect_to(argv[1], argv[2]);
+	connect_to(argv[1], argv[2], argc == 4);
 	reply(ST_OK, NULL, 0);
 
 	for (;;) {
@@ -407,6 +444,11 @@ int main(int argc, char **argv)
 			reply(ST_OK, info, sizeof(info));
 			break;
 		}
+		case 'E':
+			if (rdma_establish(id))
+				die("rdma_establish");
+			reply(ST_OK, NULL, 0);
+			break;
 		default:
 			fprintf(stderr, "iser_raw: unknown op %c\n", op);
 			return 1;

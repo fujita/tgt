@@ -107,7 +107,7 @@ static void iser_conn_put(struct iser_conn *conn);
 static void iser_free_login_resources(struct iser_conn *conn);
 static void iser_free_ff_resources(struct iser_conn *conn);
 
-static void iser_login_rx(struct iser_task *task);
+static void iser_rx_process(struct iser_task *task, uint32_t byte_len);
 static void iser_conn_detach(struct iser_conn *conn);
 
 static int iser_device_init(struct iser_device *dev);
@@ -1691,15 +1691,18 @@ static void iser_cm_conn_established(struct rdma_cm_event *ev)
 	struct rdma_cm_id *cm_id = ev->id;
 	struct iser_conn *conn = cm_id->context;
 
-	if (conn->h.state == STATE_START) {
-		conn->h.state = STATE_READY;
-		eprintf("conn:%p cm_id:%p, %s -> %s, established\n",
-			&conn->h, cm_id, conn->peer_name, conn->self_name);
-	} else if (conn->h.state == STATE_READY) {
-		eprintf("conn:%p cm_id:%p, %s -> %s, "
-			"execute delayed login_rx now\n",
-			&conn->h, cm_id, conn->peer_name, conn->self_name);
-		iser_login_rx(conn->login_rx_task);
+	struct iser_work_req *rxd = conn->early_rxd;
+
+	if (conn->h.state != STATE_START)
+		return;
+
+	conn->h.state = STATE_READY;
+	eprintf("conn:%p cm_id:%p, %s -> %s, established\n",
+		&conn->h, cm_id, conn->peer_name, conn->self_name);
+
+	if (rxd) {
+		conn->early_rxd = NULL;
+		iser_rx_process(rxd->task, conn->early_rx_len);
 	}
 }
 
@@ -2625,14 +2628,6 @@ static void iser_login_rx(struct iser_task *rx_task)
 	struct iscsi_login_rsp *rsp_bhs =
 		(struct iscsi_login_rsp *)tx_task->pdu.bhs;
 
-	if (conn->h.state == STATE_START) {
-		eprintf("conn:%p, not established yet, delaying login_rx\n",
-			&conn->h);
-		conn->h.state = STATE_READY;
-		conn->login_rx_task = rx_task;
-		return;
-	}
-
 	iser_login_exec(&conn->h, &rx_task->pdu, &tx_task->pdu);
 	if (rsp_bhs->status_class) {
 		eprintf("conn:%p, login failed, class:%0x detail:%0x\n",
@@ -2922,14 +2917,11 @@ static int iser_rx_handler_non_ff(struct iser_task *task)
 	return err;
 }
 
-static void iser_rx_handler(struct iser_work_req *rxd, uint32_t byte_len)
+static void iser_rx_process(struct iser_task *task, uint32_t byte_len)
 {
-	struct iser_task *task = rxd->task;
 	struct iser_conn *conn = task->conn;
 	int queue_task = 1;
 	int err = 0;
-
-	iser_conn_put(conn);
 
 	err = iser_parse_req_headers(task, byte_len);
 	if (unlikely(err))
@@ -2985,6 +2977,33 @@ out:
 			&conn->h, task, err);
 		iser_conn_close(conn);
 	}
+}
+
+static void iser_rx_handler(struct iser_work_req *rxd, uint32_t byte_len)
+{
+	struct iser_task *task = rxd->task;
+	struct iser_conn *conn = task->conn;
+
+	iser_conn_put(conn);
+
+	/*
+	 * A message can come before RDMA_CM_EVENT_ESTABLISHED. The IB CM
+	 * of the connection may not be established yet, and then
+	 * rdma_disconnect() does not tell the peer, so an error would
+	 * leave the peer waiting. The event comes after the IB CM is
+	 * established, so process the message then. During login only
+	 * one receive buffer is posted, so there is at most one such
+	 * message.
+	 */
+	if (unlikely(conn->h.state == STATE_START)) {
+		eprintf("conn:%p, not established yet, delaying rx\n",
+			&conn->h);
+		conn->early_rxd = rxd;
+		conn->early_rx_len = byte_len;
+		return;
+	}
+
+	iser_rx_process(task, byte_len);
 }
 
 static void iser_login_tx_complete(struct iser_conn *conn)

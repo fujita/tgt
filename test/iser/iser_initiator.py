@@ -70,9 +70,11 @@ def iser_header(wstag=0, wva=0, rstag=0, rva=0, flags=None):
 class IserSession(Session):
     """One iSER connection, one session."""
 
-    def __init__(self, host, port, timeout=10):
+    def __init__(self, host, port, timeout=10, early=False):
+        """early: do not complete the connection; see establish()."""
         build()
-        self.proc = subprocess.Popen([ISER_RAW, host, str(port)],
+        args = [ISER_RAW, host, str(port)] + (["early"] if early else [])
+        self.proc = subprocess.Popen(args,
                                      stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE)
         st, _ = self._reply()
@@ -132,6 +134,14 @@ class IserSession(Session):
             self.proc.kill()
             self.proc.wait()
             self.proc = None
+
+    def establish(self):
+        """Send the RTU of a connection made with early=True.
+
+        Until then the target side of the connection is not
+        established, but messages can be sent to it.
+        """
+        self._request(b"E", b"")
 
     def send_message(self, msg):
         """Send one Send message as it is."""

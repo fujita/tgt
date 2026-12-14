@@ -735,21 +735,18 @@ class TargetDeleteTest(SlowDiskTestCase):
                                           "target"), "")
 
 
-class PduLengthTest(IserTestCase):
-    """PDUs that are longer than the Send message that carries them.
+class RawPduTestCase(IserTestCase):
+    """Tests that send PDUs that tgtd must not take, with the iSER
+    initiator of the tests."""
 
-    The HCA writes only the bytes of the message into the receive buffer.
-    The rest of the buffer holds older data, or the buffer is too small.
-    """
-
-    TARGET = "iqn.2026-12.org.tgt.test:iser-length"
+    TARGET = "iqn.2026-12.org.tgt.test:iser-raw"
 
     @classmethod
     def setup_targets(cls, tgtd):
         tgtd.new_target(1, cls.TARGET)
 
-    def connect(self):
-        s = IserSession(ADDR, ISER_PORT)
+    def connect(self, early=False):
+        s = IserSession(ADDR, ISER_PORT, early=early)
         self.addCleanup(s.close)
         return s
 
@@ -782,6 +779,14 @@ class PduLengthTest(IserTestCase):
         self.assertIsNone(self.tgtd.proc.poll(), "tgtd died")
         self.assertEqual(self.session().nop(b"ping"), b"ping")
 
+
+class PduLengthTest(RawPduTestCase):
+    """PDUs that are longer than the Send message that carries them.
+
+    The HCA writes only the bytes of the message into the receive buffer.
+    The rest of the buffer holds older data, or the buffer is too small.
+    """
+
     def test_login_data_not_received(self):
         # tgtd parsed the keys past the end of the receive buffers.
         s = self.connect()
@@ -811,6 +816,33 @@ class PduLengthTest(IserTestCase):
         # ping data.
         s = self.session()
         s.send_pdu(self.nop_bhs(s), dlength=4000)
+        self.assertClosed(s)
+
+
+class EarlyMessageTest(RawPduTestCase):
+    """A message that comes before the target side of the connection is
+    established.
+
+    The initiator does not send the RTU until establish(), so the IB CM
+    of the target is not established when the message comes.
+    """
+
+    def send_early(self, s, **kw):
+        self.login_stay(s, **kw)
+        # Give tgtd time to receive the message before the RTU.
+        time.sleep(0.5)
+        s.establish()
+
+    def test_login(self):
+        s = self.connect(early=True)
+        self.send_early(s)
+        self.assertEqual(s.recv_pdu().opcode, OP_LOGIN_RSP)
+
+    def test_error(self):
+        # tgtd closed the connection before the IB CM was established,
+        # so rdma_disconnect() did not tell the initiator.
+        s = self.connect(early=True)
+        self.send_early(s, dlength=0xffffff)
         self.assertClosed(s)
 
 
