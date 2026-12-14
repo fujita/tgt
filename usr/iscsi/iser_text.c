@@ -112,11 +112,25 @@ static void iser_text_key_add(struct iscsi_connection *iscsi_conn,
 	int keylen = strlen(key);
 	int valuelen = strlen(value);
 	int len = keylen + valuelen + 2;
+	unsigned int max_len;
 	char *buffer;
 
-	if (pdu->membuf.size + len > iser_conn->ssize) {
-		log_warning("Dropping key: %s=%s, pdu_sz:%d, key_sz:%d, ssize:%d\n",
-			    key, value, pdu->membuf.size, len, iser_conn->ssize);
+	/*
+	 * The data segment starts after the iSER and iSCSI headers, so
+	 * it has ssize - ISER_HDRS_SZ bytes. The initiator can receive
+	 * 8192 bytes, the default MaxRecvDataSegmentLength used during
+	 * login and the default InitiatorRecvDataSegmentLength.
+	 */
+	max_len = min_t(unsigned int, MAX_KEY_VALUE_PAIRS,
+			iser_conn->ssize - ISER_HDRS_SZ);
+
+	if (iser_conn->text_rsp_overflow)
+		return;
+
+	if (pdu->membuf.size + len > max_len) {
+		eprintf("conn:%p no room for key %s, size:%u key_sz:%d\n",
+			iscsi_conn, key, pdu->membuf.size, len);
+		iser_conn->text_rsp_overflow = 1;
 		return;
 	}
 
@@ -618,9 +632,11 @@ void iser_login_exec(struct iscsi_connection *iscsi_conn,
 {
 	struct iscsi_login *req_bhs = (struct iscsi_login *)rx_pdu->bhs;
 	struct iscsi_login_rsp *rsp_bhs = (struct iscsi_login_rsp *)tx_pdu->bhs;
+	struct iser_conn *conn = ISER_CONN(iscsi_conn);
 	int stay = 0, nsg_disagree = 0;
 
 	tx_pdu->membuf.size = 0;
+	conn->text_rsp_overflow = 0;
 
 	memset(rsp_bhs, 0, BHS_SIZE);
 	if ((req_bhs->opcode & ISCSI_OPCODE_MASK) != ISCSI_OP_LOGIN ||
@@ -718,6 +734,8 @@ void iser_login_exec(struct iscsi_connection *iscsi_conn,
 
 	if (rsp_bhs->status_class)
 		return;
+	if (conn->text_rsp_overflow)
+		goto overflow;
 	if (iscsi_conn->state != STATE_SECURITY_AUTH &&
 	    req_bhs->flags & ISCSI_FLAG_LOGIN_TRANSIT) {
 		int nsg = ISCSI_LOGIN_NEXT_STAGE(req_bhs->flags);
@@ -738,7 +756,10 @@ void iser_login_exec(struct iscsi_connection *iscsi_conn,
 			switch (iscsi_conn->state) {
 			case STATE_SECURITY:
 			case STATE_SECURITY_DONE:
-				if ((nsg_disagree = iser_login_check_params(iscsi_conn, tx_pdu))) {
+				nsg_disagree = iser_login_check_params(iscsi_conn, tx_pdu);
+				if (conn->text_rsp_overflow)
+					goto overflow;
+				if (nsg_disagree) {
 					iscsi_conn->state = STATE_LOGIN;
 					nsg = ISCSI_OP_PARMS_NEGOTIATION_STAGE;
 					break;
@@ -778,6 +799,9 @@ void iser_login_exec(struct iscsi_connection *iscsi_conn,
 	rsp_bhs->max_cmdsn = cpu_to_be32(iscsi_conn->max_cmd_sn);
 	return;
 
+overflow:
+	/* Send no keys, the response is not complete. */
+	tx_pdu->membuf.size = 0;
 init_err:
 	eprintf("conn:%p, Initiator error\n", iscsi_conn);
 	rsp_bhs->flags = 0;
@@ -883,6 +907,7 @@ int iser_text_exec(struct iscsi_connection *iscsi_conn,
 {
 	struct iscsi_text *req = (struct iscsi_text *)rx_pdu->bhs;
 	struct iscsi_text_rsp *rsp = (struct iscsi_text_rsp *)tx_pdu->bhs;
+	struct iser_conn *conn = ISER_CONN(iscsi_conn);
 
 	memset(rsp, 0, BHS_SIZE);
 
@@ -898,11 +923,11 @@ int iser_text_exec(struct iscsi_connection *iscsi_conn,
 		iscsi_conn->exp_cmd_sn++;
 
 	dprintf("Text request: %d\n", iscsi_conn->state);
+	conn->text_rsp_overflow = 0;
 	iser_text_scan(iscsi_conn, rx_pdu, tx_pdu);
 
-	if (tx_pdu->membuf.size > MAX_KEY_VALUE_PAIRS) {
-		eprintf("Text pdu size %d too big, can't send at once\n",
-			tx_pdu->membuf.size);
+	if (conn->text_rsp_overflow) {
+		eprintf("Text response too big, can't send at once\n");
 		tx_pdu->membuf.size = 0;
 	}
 

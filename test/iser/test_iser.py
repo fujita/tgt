@@ -34,11 +34,11 @@ from scsi import *
 from sgio import SgDevice
 from iser_initiator import IserSession, ConnectionDown, iser_header
 from initiator import (OP_SCSI_CMD, OP_SCSI_RSP, OP_TMF_REQ, OP_TMF_RSP,
-                       OP_LOGIN_REQ, OP_LOGIN_RSP, OP_TEXT_REQ, OP_NOP_OUT,
-                       FLAG_F, FLAG_R, FLAG_W, ATTR_SIMPLE, IMMEDIATE,
-                       RESERVED_TAG, TMF_ABORT_TASK, TMF_LUN_RESET,
-                       INITIATOR_NAME, encode_keys, encode_lun, ext_cdb_ahs,
-                       bidi_ahs)
+                       OP_LOGIN_REQ, OP_LOGIN_RSP, OP_TEXT_REQ, OP_TEXT_RSP,
+                       OP_NOP_OUT, FLAG_F, FLAG_R, FLAG_W, ATTR_SIMPLE,
+                       IMMEDIATE, RESERVED_TAG, TMF_ABORT_TASK, TMF_LUN_RESET,
+                       INITIATOR_NAME, encode_keys, decode_keys, encode_lun,
+                       ext_cdb_ahs, bidi_ahs)
 from test_pt import find_sg, SLOW_PRODUCT
 
 ADDR = os.environ.get("TGT_ISER_ADDR", "192.168.77.1")
@@ -756,7 +756,7 @@ class RawPduTestCase(IserTestCase):
         s.login(self.TARGET)
         return s
 
-    def login_stay(self, s, dlength=None, ahs=b""):
+    def login_stay(self, s, dlength=None, ahs=b"", extra_keys=()):
         """Send a login PDU that stays in the security stage."""
         bhs = bytearray(48)
         bhs[0] = OP_LOGIN_REQ | IMMEDIATE
@@ -765,7 +765,7 @@ class RawPduTestCase(IserTestCase):
         keys = encode_keys([("InitiatorName", INITIATOR_NAME),
                             ("SessionType", "Normal"),
                             ("TargetName", self.TARGET),
-                            ("AuthMethod", "None")])
+                            ("AuthMethod", "None")] + list(extra_keys))
         s.send_pdu(bhs, keys, ahs=ahs, dlength=dlength)
 
     def nop_bhs(self, s):
@@ -914,6 +914,97 @@ class AhsTest(RawPduTestCase):
         s = self.ready_session()
         self.send_command(s, inquiry(96), FLAG_R | FLAG_W, 512)
         self.assertClosed(s)
+
+
+def unknown_keys(rsp_size):
+    """Keys that tgtd does not know. Each one is answered with
+    "<key>=NotUnderstood" and a NUL. The answers take rsp_size bytes."""
+    answer = len("=NotUnderstood") + 1
+    keys = []
+    while rsp_size:
+        n = min(rsp_size, 100)
+        if rsp_size - n and rsp_size - n <= answer:
+            n = 50
+        assert n > answer
+        name = f"Unknown{len(keys):04d}"
+        keys.append((name.ljust(n - answer, "a"), "x"))
+        rsp_size -= n
+    return keys
+
+
+def short_unknown_keys(count):
+    """Short unknown keys. Their answers are about three times as long
+    as the keys."""
+    return [(f"U{i}", "x") for i in range(count)]
+
+
+class TextResponseSizeTest(RawPduTestCase):
+    """Login and Text Responses that do not fit in one PDU.
+
+    Each unknown key in a request adds "<key>=NotUnderstood" to the
+    response. The initiator can receive 8192 bytes: the default
+    MaxRecvDataSegmentLength during login and the default
+    InitiatorRecvDataSegmentLength. tgtd wrote up to 76 bytes past the
+    end of the send buffer.
+    """
+
+    MAX_DATA = 8192
+    # "TargetPortalGroupTag=1" and "AuthMethod=None" with NULs.
+    LOGIN_KEYS_SIZE = 23 + 16
+
+    def login_rsp(self, keys):
+        s = self.connect()
+        self.login_stay(s, extra_keys=keys)
+        pdu = s.recv_pdu()
+        self.assertEqual(pdu.opcode, OP_LOGIN_RSP)
+        return s, pdu
+
+    def text_rsp(self, s, keys):
+        bhs = s._bhs(OP_TEXT_REQ, FLAG_F, s._next_itt(), immediate=True)
+        struct.pack_into(">I", bhs, 20, RESERVED_TAG)
+        s.send_pdu(bhs, encode_keys(keys))
+        pdu = s.recv_pdu()
+        self.assertEqual(pdu.opcode, OP_TEXT_RSP)
+        return pdu
+
+    def assertLoginFailed(self, s, pdu):
+        # Initiator error, RFC 7143 11.13.5.
+        self.assertEqual((pdu.bhs[36], pdu.bhs[37]), (2, 0))
+        self.assertEqual(pdu.data, b"")
+        self.assertIsNone(self.tgtd.proc.poll(), "tgtd died")
+        self.assertEqual(self.session().nop(b"ping"), b"ping")
+
+    def test_login_response_fits(self):
+        s, pdu = self.login_rsp(
+            unknown_keys(self.MAX_DATA - self.LOGIN_KEYS_SIZE))
+        self.assertEqual(pdu.bhs[36], 0)
+        self.assertEqual(len(pdu.data), self.MAX_DATA)
+        keys = decode_keys(pdu.data)
+        self.assertEqual(keys["AuthMethod"], "None")
+        self.assertEqual(keys["Unknown0000".ljust(85, "a")],
+                         "NotUnderstood")
+
+    def test_login_response_too_big(self):
+        s, pdu = self.login_rsp(
+            unknown_keys(self.MAX_DATA - self.LOGIN_KEYS_SIZE + 1))
+        self.assertLoginFailed(s, pdu)
+
+    def test_login_many_unknown_keys(self):
+        s, pdu = self.login_rsp(short_unknown_keys(900))
+        self.assertLoginFailed(s, pdu)
+
+    def test_text_response_fits(self):
+        s = self.session()
+        pdu = self.text_rsp(s, unknown_keys(self.MAX_DATA))
+        self.assertEqual(len(pdu.data), self.MAX_DATA)
+        self.assertEqual(s.nop(b"ping"), b"ping")
+
+    def test_text_many_unknown_keys(self):
+        # The response does not fit, so tgtd sends no keys.
+        s = self.session()
+        pdu = self.text_rsp(s, short_unknown_keys(900))
+        self.assertEqual(pdu.data, b"")
+        self.assertEqual(s.nop(b"ping"), b"ping")
 
 
 if __name__ == "__main__":

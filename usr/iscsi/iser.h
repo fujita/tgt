@@ -217,6 +217,9 @@ struct iser_conn {
 
 	unsigned int ssize, rsize, max_outst_pdu;
 
+	/* Set when a key does not fit in a Login or Text Response. */
+	int text_rsp_overflow;
+
 	/* FF resources */
 	int ff_res_alloc;
 	void *task_pool; /* iser_task structures */
