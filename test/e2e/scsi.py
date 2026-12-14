@@ -16,6 +16,7 @@ BLANK_CHECK = 0x8
 
 # Additional sense codes
 ASC_NONE = 0x00
+ASC_PARAMETER_LIST_LENGTH_ERROR = 0x1a
 ASC_LBA_OUT_OF_RANGE = 0x21
 ASC_WRITE_PROTECT = 0x27
 ASC_INVALID_OP_CODE = 0x20
@@ -111,6 +112,11 @@ def mode_sense10(page, alloc, dbd=False, subpage=0):
 
 def mode_select6(length, pf=True):
     return bytes([0x15, 0x10 if pf else 0, 0, 0, length, 0])
+
+
+def mode_select10(length, pf=True):
+    return struct.pack(">BBBBBBBHB", 0x55, 0x10 if pf else 0, 0, 0, 0, 0, 0,
+                       length, 0)
 
 
 def read6(lba, blocks):

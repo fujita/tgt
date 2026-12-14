@@ -586,6 +586,26 @@ class DiskTest(TgtTestCase):
         self.assertEqual(self.block_descriptor(s, 1), bd)
         self.assertEqual(self.block_descriptor(s, 1, True), bd)
 
+    def test_mode_block_descriptor_truncated(self):
+        s = self.new_disk(17, [])
+        old = self.block_descriptor(s, 1)
+        bd = mode_block_descriptor(520, blocks=1000)
+        # The parameter list ends before the end of the block
+        # descriptor that the header announces.
+        for cut in (0, 5):
+            for ten in (False, True):
+                with self.subTest(cut=cut, ten=ten):
+                    if ten:
+                        sel = bytes([0, 0, 0, 0, 0, 0, 0, 8]) + bd[:cut]
+                        cdb = mode_select10(len(sel))
+                    else:
+                        sel = bytes([0, 0, 0, 8]) + bd[:cut]
+                        cdb = mode_select6(len(sel))
+                    res = s.command(cdb, data=sel)
+                    self.assertCheck(res, ILLEGAL_REQUEST,
+                                     ASC_PARAMETER_LIST_LENGTH_ERROR, 0)
+                    self.assertEqual(self.block_descriptor(s, 1), old)
+
     def test_mode_block_descriptor_capacity(self):
         tid = 11
         s = self.new_disk(tid, [], ["--blocksize", "4096"])
