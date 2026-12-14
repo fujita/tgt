@@ -490,7 +490,7 @@ int spc_mode_select(int host_no, struct scsi_cmd *cmd,
 	uint8_t *scb = cmd->scb;
 	uint8_t *data = NULL;
 	uint8_t pf, sp, pcode;
-	uint32_t in_len;
+	uint32_t in_len, param_list_len;
 	unsigned char key = ILLEGAL_REQUEST;
 	uint16_t asc = ASC_INVALID_FIELD_IN_PARMS;
 	uint32_t offset = 0;
@@ -510,18 +510,24 @@ int spc_mode_select(int host_no, struct scsi_cmd *cmd,
 	data = scsi_get_out_buffer(cmd);
 
 	if (scb[0] == MODE_SELECT) {
-		in_len = min_t(uint32_t, scb[4], in_len);
+		param_list_len = scb[4];
 		parameter_header_len = 4;
 	} else if (scb[0] == MODE_SELECT_10) {
-		in_len = min_t(uint32_t, (scb[7] << 8) + scb[8], in_len);
+		param_list_len = (scb[7] << 8) + scb[8];
 		parameter_header_len = 8;
 	} else {
 		eprintf("bug %u\n", scb[0]);
 		exit(1);
 	}
 
+	/* SPC-4 6.11: an empty parameter list is not an error */
+	if (!param_list_len)
+		return SAM_STAT_GOOD;
+
+	in_len = min_t(uint32_t, param_list_len, in_len);
+
 	if (in_len < parameter_header_len) {
-		asc = ASC_INVALID_FIELD_IN_CDB;
+		asc = ASC_PARAMETER_LIST_LENGTH_ERR;
 		goto sense;
 	}
 

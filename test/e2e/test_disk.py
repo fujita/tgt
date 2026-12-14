@@ -606,6 +606,24 @@ class DiskTest(TgtTestCase):
                                      ASC_PARAMETER_LIST_LENGTH_ERROR, 0)
                     self.assertEqual(self.block_descriptor(s, 1), old)
 
+    def test_mode_select_short_list(self):
+        s = self.disk(DISK)
+        for ten in (False, True):
+            mode_select = mode_select10 if ten else mode_select6
+            hdr = 8 if ten else 4
+            with self.subTest(ten=ten):
+                # A parameter list length of zero is not an error.
+                self.assertGood(s.command(mode_select(0)))
+                # A list shorter than the mode parameter header
+                for n in (1, hdr - 1):
+                    res = s.command(mode_select(n), data=bytes(n))
+                    self.assertCheck(res, ILLEGAL_REQUEST,
+                                     ASC_PARAMETER_LIST_LENGTH_ERROR, 0)
+                # The CDB has a list, but no data is sent.
+                res = s.command(mode_select(hdr))
+                self.assertCheck(res, ILLEGAL_REQUEST,
+                                 ASC_PARAMETER_LIST_LENGTH_ERROR, 0)
+
     def test_mode_block_descriptor_capacity(self):
         tid = 11
         s = self.new_disk(tid, [], ["--blocksize", "4096"])
