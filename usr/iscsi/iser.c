@@ -850,10 +850,6 @@ static void iser_complete_task(struct iser_task *task)
 		if (conn->h.state == STATE_CLOSE)
 			iser_conn_detach(conn);
 	}
-	if (task->extdata) {
-		free(task->extdata);
-		task->extdata = NULL;
-	}
 }
 
 static char *iser_conn_login_phase_name(enum iser_login_phase phase)
@@ -2412,67 +2408,6 @@ static void iser_sched_post_recv(struct event_data *evt)
 	}
 }
 
-static int iser_task_handle_ahs(struct iser_task *task)
-{
-	struct iscsi_connection *conn = &task->conn->h;
-	struct iscsi_cmd *req_bhs = (struct iscsi_cmd *) task->pdu.bhs;
-	int ahslen = task->pdu.ahssize;
-	void *ahs = task->pdu.ahs;
-	struct scsi_cmd *scmd = &task->scmd;
-	enum data_direction dir = scsi_get_data_dir(scmd);
-
-	if (ahslen >= 4) {
-		struct iscsi_ecdb_ahdr *ahs_extcdb = ahs;
-
-		if (ahs_extcdb->ahstype == ISCSI_AHSTYPE_CDB) {
-			int extcdb_len = ntohs(ahs_extcdb->ahslength) - 1;
-			int total_cdb_len = sizeof(req_bhs->cdb) + extcdb_len;
-			unsigned char *p;
-
-			if (4 + extcdb_len > ahslen) {
-				eprintf("AHS len:%d too short for extcdb %d\n",
-					ahslen, extcdb_len);
-				return -EINVAL;
-			}
-			if (total_cdb_len > 260) {
-				eprintf("invalid extcdb len:%d\n", extcdb_len);
-
-				return -EINVAL;
-			}
-			p = malloc(total_cdb_len);
-			if (!p) {
-				eprintf("failed to allocate extdata len:%d\n", total_cdb_len);
-				return -ENOMEM;
-			}
-			memcpy(p, req_bhs->cdb, sizeof(req_bhs->cdb));
-			p += sizeof(req_bhs->cdb);
-			memcpy(p, ahs_extcdb->ecdb, extcdb_len);
-			task->extdata = p;
-
-			scmd->scb = ahs;
-			scmd->scb_len = total_cdb_len;
-
-			ahs += 4 + extcdb_len;
-			ahslen -= 4 + extcdb_len;
-		}
-	}
-
-	if (dir == DATA_BIDIRECTIONAL && ahslen >= 8) {
-		struct iscsi_rlength_ahdr *ahs_bidi = ahs;
-		if (ahs_bidi->ahstype == ISCSI_AHSTYPE_RLENGTH) {
-			uint32_t in_length = ntohl(ahs_bidi->read_length);
-
-			if (in_length)
-				task->in_len = roundup(in_length,
-						       conn->tp->data_padding);
-			dprintf("bidi read len:%u, padded:%u\n",
-				in_length, task->in_len);
-		}
-	}
-
-	return 0;
-}
-
 static int iser_scsi_cmd_rx(struct iser_task *task)
 {
 	struct iser_conn *conn = task->conn;
@@ -2486,16 +2421,23 @@ static int iser_scsi_cmd_rx(struct iser_task *task)
 	task->is_read = flags & ISCSI_FLAG_CMD_READ;
 	task->is_write = flags & ISCSI_FLAG_CMD_WRITE;
 
+	/*
+	 * The read length of a bidirectional command is in an AHS, and
+	 * the iSER code does not support an AHS.
+	 */
+	if (task->is_read && task->is_write) {
+		eprintf("bidirectional command\n");
+		err = -EINVAL;
+		goto out;
+	}
+
 	if (task->is_write) {
 		task->out_len = xfer_sz;
-		if (!task->is_read) {
-			scsi_set_data_dir(&task->scmd, DATA_WRITE);
-			/* reset irrelevant fields */
-			task->in_len = 0;
-			task->rdma_wr_sz = 0;
-			task->rdma_wr_remains = 0;
-		} else
-			scsi_set_data_dir(&task->scmd, DATA_BIDIRECTIONAL);
+		scsi_set_data_dir(&task->scmd, DATA_WRITE);
+		/* reset irrelevant fields */
+		task->in_len = 0;
+		task->rdma_wr_sz = 0;
+		task->rdma_wr_remains = 0;
 	} else {
 		if (likely(task->is_read)) {
 			task->in_len = xfer_sz;
@@ -2511,12 +2453,6 @@ static int iser_scsi_cmd_rx(struct iser_task *task)
 			task->out_len = 0;
 			task->in_len = 0;
 		}
-	}
-
-	if (task->pdu.ahssize) {
-		err = iser_task_handle_ahs(task); /* may set task->in_len */
-		if (err)
-			goto out;
 	}
 
 	if (task->is_write) {
@@ -2832,6 +2768,12 @@ static int iser_parse_req_headers(struct iser_task *task, uint32_t byte_len)
 			pdu_dlength);
 		return -EINVAL;
 	}
+	/* The iSER code does not support an AHS. */
+	if (iscsi_hdr->hlength) {
+		eprintf("conn:%p PDU with an AHS of %u bytes\n",
+			&conn->h, iscsi_hdr->hlength * 4);
+		return -EINVAL;
+	}
 
 	switch (iser_hdr->flags & 0xF0) {
 	case ISCSI_CTRL:
@@ -2866,9 +2808,6 @@ static int iser_parse_req_headers(struct iser_task *task, uint32_t byte_len)
 	task->is_read = 0; /* valid for cmds only */
 	task->is_write = 0; /* valid for cmds only */
 
-	task->pdu.ahssize = iscsi_hdr->hlength * 4;
-	task->pdu.membuf.addr += task->pdu.ahssize;
-	pdu_len += task->pdu.ahssize;
 	task->pdu.membuf.size = pdu_dlength;
 	task->pdu.membuf.rdma = 0;
 

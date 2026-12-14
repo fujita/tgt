@@ -35,9 +35,10 @@ from sgio import SgDevice
 from iser_initiator import IserSession, ConnectionDown, iser_header
 from initiator import (OP_SCSI_CMD, OP_SCSI_RSP, OP_TMF_REQ, OP_TMF_RSP,
                        OP_LOGIN_REQ, OP_LOGIN_RSP, OP_TEXT_REQ, OP_NOP_OUT,
-                       FLAG_F, FLAG_W, ATTR_SIMPLE, IMMEDIATE, RESERVED_TAG,
-                       TMF_ABORT_TASK, TMF_LUN_RESET, INITIATOR_NAME,
-                       encode_keys, encode_lun)
+                       FLAG_F, FLAG_R, FLAG_W, ATTR_SIMPLE, IMMEDIATE,
+                       RESERVED_TAG, TMF_ABORT_TASK, TMF_LUN_RESET,
+                       INITIATOR_NAME, encode_keys, encode_lun, ext_cdb_ahs,
+                       bidi_ahs)
 from test_pt import find_sg, SLOW_PRODUCT
 
 ADDR = os.environ.get("TGT_ISER_ADDR", "192.168.77.1")
@@ -755,7 +756,7 @@ class RawPduTestCase(IserTestCase):
         s.login(self.TARGET)
         return s
 
-    def login_stay(self, s, dlength=None):
+    def login_stay(self, s, dlength=None, ahs=b""):
         """Send a login PDU that stays in the security stage."""
         bhs = bytearray(48)
         bhs[0] = OP_LOGIN_REQ | IMMEDIATE
@@ -765,7 +766,7 @@ class RawPduTestCase(IserTestCase):
                             ("SessionType", "Normal"),
                             ("TargetName", self.TARGET),
                             ("AuthMethod", "None")])
-        s.send_pdu(bhs, keys, dlength=dlength)
+        s.send_pdu(bhs, keys, ahs=ahs, dlength=dlength)
 
     def nop_bhs(self, s):
         bhs = s._bhs(OP_NOP_OUT, FLAG_F, s._next_itt(), immediate=True)
@@ -843,6 +844,75 @@ class EarlyMessageTest(RawPduTestCase):
         # so rdma_disconnect() did not tell the initiator.
         s = self.connect(early=True)
         self.send_early(s, dlength=0xffffff)
+        self.assertClosed(s)
+
+
+class AhsTest(RawPduTestCase):
+    """The iSER code does not support an AHS, so tgtd closes the
+    connection.
+
+    tgtd moved the data segment of a receive buffer by the length of
+    each AHS received in it, and never moved it back.
+    """
+
+    @classmethod
+    def setup_targets(cls, tgtd):
+        super().setup_targets(tgtd)
+        img = tgtd.path("disk.img")
+        make_image(img, 64 * BLOCK, lba_pattern)
+        tgtd.new_lun(1, 1, img)
+
+    def ready_session(self):
+        s = self.session()
+        for _ in range(3):
+            if s.command(tur()).status == 0:
+                break
+        return s
+
+    def send_command(self, s, cdb, flags, edtl, ahs=b""):
+        bhs = s._bhs(OP_SCSI_CMD, FLAG_F | ATTR_SIMPLE | flags,
+                     s._next_itt())
+        bhs[8:16] = encode_lun(1)
+        struct.pack_into(">I", bhs, 20, edtl)
+        bhs[32:32 + min(len(cdb), 16)] = cdb[:16]
+        # The data to write is at offset 4096, the read data at 0.
+        stags = (s.buf_rkey if flags & FLAG_W else 0,
+                 s.buf_addr + 4096 if flags & FLAG_W else 0,
+                 s.buf_rkey if flags & FLAG_R else 0,
+                 s.buf_addr if flags & FLAG_R else 0)
+        s.send_pdu(bhs, ahs=ahs, iser_hdr=iser_header(*stags))
+
+    def test_login_with_ahs(self):
+        # The keys were read 4 bytes too late from the next login PDU in
+        # this buffer.
+        s = self.connect()
+        self.login_stay(s, ahs=bytes(4))
+        self.assertClosed(s)
+
+    def test_nop_out_with_ahs(self):
+        # tgtd sent back the AHS as the ping data.
+        s = self.session()
+        s.send_pdu(self.nop_bhs(s), b"ping", ahs=bytes(8))
+        self.assertClosed(s)
+
+    def test_extended_cdb(self):
+        # tgtd freed a pointer that malloc() did not return and crashed.
+        s = self.ready_session()
+        # A 32-byte variable length CDB.
+        cdb = bytes([0x7f]) + bytes(31)
+        self.send_command(s, cdb, 0, 0, ahs=ext_cdb_ahs(cdb))
+        self.assertClosed(s)
+
+    def test_bidi(self):
+        # The read length of a bidirectional command is in an AHS.
+        s = self.ready_session()
+        self.send_command(s, inquiry(96), FLAG_R | FLAG_W, 512,
+                          ahs=bidi_ahs(96))
+        self.assertClosed(s)
+
+    def test_bidi_without_ahs(self):
+        s = self.ready_session()
+        self.send_command(s, inquiry(96), FLAG_R | FLAG_W, 512)
         self.assertClosed(s)
 
 

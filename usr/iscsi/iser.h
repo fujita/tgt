@@ -167,8 +167,6 @@ struct iser_task {
 
 	int result;
 	struct scsi_cmd scmd;
-
-	unsigned char *extdata;
 };
 
 struct iser_device;

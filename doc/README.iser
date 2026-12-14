@@ -220,6 +220,12 @@ targets.conf cannot change them.
 An iSER session has one connection. tgtd also ignores MaxConnections
 other than 1 for an iSER target.
 
+The iSER code does not support an AHS. tgtd closes the connection when
+a PDU has an AHS, or when a SCSI Command has both the R and W bits set.
+So a command with a CDB longer than 16 bytes, or a bidirectional
+command, cannot be used over iSER. The Linux initiator does not send
+them over iSER.
+
 
 2.5.  Padding
 
