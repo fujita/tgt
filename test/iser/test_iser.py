@@ -18,6 +18,7 @@
 # PDUs.
 
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -34,7 +35,7 @@ from sgio import SgDevice
 from iser_initiator import IserSession, ConnectionDown, iser_header
 from initiator import (OP_SCSI_CMD, OP_SCSI_RSP, OP_TMF_REQ, OP_TMF_RSP,
                        FLAG_F, FLAG_W, ATTR_SIMPLE, TMF_ABORT_TASK,
-                       encode_lun)
+                       TMF_LUN_RESET, encode_lun)
 from test_pt import find_sg, SLOW_PRODUCT
 
 ADDR = os.environ.get("TGT_ISER_ADDR", "192.168.77.1")
@@ -112,6 +113,11 @@ class IserTgtd(Tgtd):
         if r.returncode != 0:
             raise RuntimeError(f"{' '.join(cmd)} failed: {r.stderr}")
         return r.stdout
+
+    def debug_on(self):
+        subprocess.run([TGTADM, "-C", str(CONTROL_PORT), "--op", "update",
+                        "--mode", "sys", "--name", "debug", "--value", "on"],
+                       env=self.env, capture_output=True, check=True)
 
 
 class Initiator:
@@ -191,9 +197,12 @@ class IserTestCase(unittest.TestCase):
         cls.initiator.logout_all()
         log = cls.tgtd.read_log()
         alive = cls.tgtd.proc.poll() is None
-        cls.tgtd.stop()
+        error = cls.tgtd.stop()
         if not alive:
             raise AssertionError("tgtd died during the tests:\n" + log)
+        # tgtd must also exit cleanly when it is stopped.
+        if error:
+            raise AssertionError(error)
 
     @classmethod
     def setup_targets(cls, tgtd):
@@ -460,6 +469,8 @@ class SlowDiskTestCase(IserTestCase):
         tgtd.new_target(1, cls.SLOW)
         tgtd.new_lun(1, 1, find_sg(SLOW_PRODUCT), "--device-type", "pt",
                      "--bstype", "sg")
+        # assertConnectionsFreed() reads the debug messages.
+        tgtd.debug_on()
 
     def session(self):
         s = IserSession(ADDR, ISER_PORT)
@@ -474,13 +485,29 @@ class SlowDiskTestCase(IserTestCase):
         return self.tgtd.tgtadm("--op", "show", "--mode", "conn",
                                 "--tid", 1)
 
+    def connections_alive(self):
+        """The number of connections that tgtd accepted and did not free.
+
+        A closed connection is off its session at once, so it is not in
+        "show conn". It is freed later, when its last reference is
+        dropped.
+        """
+        log = self.tgtd.read_log()
+        accepted = len(re.findall(r"iser_cm_connect_request\(\d+\) "
+                                  r"conn:\S+ cm_id:\S+ .* accepted$", log,
+                                  re.M))
+        freed = len(re.findall(r"iser_conn_free\(\d+\) conn:\S+ freed$",
+                               log, re.M))
+        return accepted - freed
+
     def assertConnectionsFreed(self):
         # After a disconnect tgtd frees the connection when the RDMA CM
         # reports TIMEWAIT_EXIT, a few seconds later.
         deadline = time.monotonic() + 30
-        while self.connections() and time.monotonic() < deadline:
+        while self.connections_alive() and time.monotonic() < deadline:
             time.sleep(0.5)
         self.assertEqual(self.connections(), "")
+        self.assertEqual(self.connections_alive(), 0)
 
 
 class TmfTest(SlowDiskTestCase):
@@ -585,6 +612,125 @@ class ConnectionDeleteTest(SlowDiskTestCase):
         self.assertIsNone(self.tgtd.proc.poll(), "tgtd died")
         self.assertConnectionsFreed()
         self.assertEqual(self.session().command(tur()).status, 0)
+
+
+class SessionCloseTest(SlowDiskTestCase):
+    """A closed connection is taken off its session at once, like TCP.
+
+    The initiator of the tests does not answer the RDMA CM, so the RDMA CM
+    reports TIMEWAIT_EXIT and tgtd frees the connection only after about
+    a minute. The session must not wait for that.
+    """
+
+    @classmethod
+    def setup_targets(cls, tgtd):
+        super().setup_targets(tgtd)
+        img = tgtd.path("disk.img")
+        make_image(img, 64 * BLOCK, lba_pattern)
+        tgtd.new_lun(1, 2, img)
+
+    def sessions(self):
+        """The (sid, cid) of each connection, in the order of the sids."""
+        words = self.connections().split()
+        conns = [(int(words[i + 1]), int(words[i + 3]))
+                 for i, w in enumerate(words)
+                 if w == "Session:" and words[i + 2] == "Connection:"]
+        return sorted(conns)
+
+    def nexuses(self):
+        out = self.tgtd.tgtadm("--op", "show", "--mode", "target")
+        return out.count("I_T nexus:")
+
+    def wait_nexuses(self, n, timeout):
+        deadline = time.monotonic() + timeout
+        while self.nexuses() != n and time.monotonic() < deadline:
+            time.sleep(0.2)
+        return self.nexuses()
+
+    def delete_connection(self, sid, cid):
+        self.tgtd.tgtadm("--op", "delete", "--mode", "conn", "--tid", 1,
+                         "--sid", sid, "--cid", cid)
+
+    def send_reads(self, s):
+        # The disk completes the first READs at once, but not the third.
+        itts = [s.send_command(read10(lba, 1), read_len=512)
+                for lba in range(3)]
+        time.sleep(0.5)
+        return itts
+
+    def login_same_isid(self, old):
+        s = IserSession(ADDR, ISER_PORT)
+        self.addCleanup(s.close)
+        s.isid = old.isid
+        s.login(self.SLOW)
+        return s
+
+    def test_delete_idle_connection(self):
+        self.session()
+        self.delete_connection(*self.sessions()[0])
+        self.assertEqual(self.wait_nexuses(0, 5), 0)
+
+    def test_delete_connection_during_command(self):
+        s = self.session()
+        for _ in range(3):
+            if s.command(tur(), lun=2).status == 0:
+                break
+        self.assertEqual(s.command(reserve6(), lun=2).status, 0)
+        self.send_reads(s)
+        self.delete_connection(*self.sessions()[0])
+        # The disk still has the third READ, which uses the I_T nexus.
+        self.assertEqual(self.nexuses(), 1)
+        self.assertEqual(self.wait_nexuses(0, 10), 0)
+        # The I_T nexus is gone, so its reservation is gone too.
+        s2 = self.session()
+        status = [s2.command(tur(), lun=2).status for _ in range(3)]
+        self.assertEqual(status[-1], 0, status)
+
+    def test_delete_connection_of_waiting_tmf(self):
+        a = self.session()
+        self.send_reads(a)
+        b = self.session()
+        bhs = b._bhs(OP_TMF_REQ, 0x80 | TMF_LUN_RESET, b._next_itt(),
+                     immediate=True)
+        bhs[8:16] = encode_lun(1)
+        struct.pack_into(">I", bhs, 20, 0xffffffff)
+        b.send_pdu(bhs)
+        time.sleep(0.3)
+        # The LU RESET waits for the third READ of the other session.
+        self.delete_connection(*self.sessions()[1])
+        self.assertEqual(self.nexuses(), 2)
+        # The session goes when the LU RESET is done.
+        self.assertEqual(self.wait_nexuses(1, 10), 1)
+
+    def test_reinstatement(self):
+        old = self.session()
+        new = self.login_same_isid(old)
+        self.assertEqual(self.wait_nexuses(1, 5), 1)
+        status = [new.command(tur()).status for _ in range(3)]
+        self.assertEqual(status[-1], 0, status)
+
+    def test_reinstatement_during_command(self):
+        old = self.session()
+        self.send_reads(old)
+        new = self.login_same_isid(old)
+        # The disk still has the third READ of the old session.
+        self.assertEqual(self.nexuses(), 2)
+        self.assertEqual(self.wait_nexuses(1, 10), 1)
+        status = [new.command(tur()).status for _ in range(3)]
+        self.assertEqual(status[-1], 0, status)
+
+
+class TargetDeleteTest(SlowDiskTestCase):
+    """tgtadm deletes a target that has an iSER session."""
+
+    def test_delete_target_with_session(self):
+        self.session()
+        self.tgtd.tgtadm("--op", "delete", "--mode", "target", "--tid", 1,
+                         "--force")
+        self.tgtd.tids.remove(1)
+        self.assertIsNone(self.tgtd.proc.poll(), "tgtd died")
+        self.assertEqual(self.tgtd.tgtadm("--op", "show", "--mode",
+                                          "target"), "")
 
 
 if __name__ == "__main__":

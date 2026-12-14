@@ -108,6 +108,7 @@ static void iser_free_login_resources(struct iser_conn *conn);
 static void iser_free_ff_resources(struct iser_conn *conn);
 
 static void iser_login_rx(struct iser_task *task);
+static void iser_conn_detach(struct iser_conn *conn);
 
 static int iser_device_init(struct iser_device *dev);
 
@@ -845,6 +846,9 @@ static void iser_complete_task(struct iser_task *task)
 		target_cmd_done(&task->scmd);
 		clear_task_in_scsi(task);
 		iser_conn_put(conn);
+		/* See iser_conn_detach(). */
+		if (conn->h.state == STATE_CLOSE)
+			iser_conn_detach(conn);
 	}
 	if (task->extdata) {
 		free(task->extdata);
@@ -1291,6 +1295,7 @@ void iser_conn_close(struct iser_conn *conn)
 	conn->h.state = STATE_CLOSE;
 	eprintf("conn:%p cm_id:0x%p state: CLOSE, refcnt:%d\n",
 		&conn->h, conn->cm_id, conn->h.refcount);
+	iser_conn_detach(conn);
 }
 
 static void iser_conn_force_close(struct iscsi_connection *iscsi_conn)
@@ -1305,6 +1310,80 @@ static void iser_conn_force_close(struct iscsi_connection *iscsi_conn)
 	 * TIMEWAIT_EXIT. The last one frees the connection.
 	 */
 	iser_conn_close(conn);
+}
+
+/* Return 1 if a task of the connection is in the SCSI layer. */
+static int iser_conn_has_task_in_scsi(struct iser_conn *conn)
+{
+	struct iser_task *tasks = (struct iser_task *) conn->task_pool;
+	unsigned int i;
+
+	if (!conn->ff_res_alloc)
+		return 0;
+
+	for (i = 0; i < conn->max_outst_pdu; i++)
+		if (task_in_scsi(&tasks[i]))
+			return 1;
+	return 0;
+}
+
+/*
+ * Take a closed connection off its session, like the TCP code does when
+ * it closes a connection.
+ *
+ * The connection itself is freed later, when its last reference is
+ * dropped. That is after its WRs are flushed and the RDMA CM reports
+ * TIMEWAIT_EXIT, which can take long if the peer does not answer. Its
+ * session must not wait for that.
+ *
+ * A task that is still in the SCSI layer uses the I_T nexus of the
+ * session, so the connection stays on its session until the last such
+ * task completes. iser_complete_task() and iser_tm_done() call this
+ * again then.
+ */
+static void iser_conn_detach(struct iser_conn *conn)
+{
+	struct iscsi_connection *iscsi_conn = &conn->h;
+	struct iscsi_session *session = iscsi_conn->session;
+	struct iser_task *task, *tmp;
+
+	if (!session || iser_conn_has_task_in_scsi(conn))
+		return;
+
+	dprintf("conn:%p session:%p refcnt:%d\n", iscsi_conn, session,
+		iscsi_conn->refcount);
+	/*
+	 * The tasks stay in the connection until it is freed. Take them
+	 * off the lists of the session, which can be freed first.
+	 */
+	list_for_each_entry_safe(task, tmp, &session->pending_cmd_list,
+				 exec_list) {
+		if (task->conn != conn)
+			continue;
+		list_del_init(&task->exec_list);
+		clear_task_pending(task);
+	}
+	list_for_each_entry_safe(task, tmp, &session->cmd_list, session_list) {
+		if (task->conn != conn)
+			continue;
+		list_del_init(&task->session_list);
+	}
+
+	list_del_init(&iscsi_conn->clist);
+	iscsi_conn->session = NULL;
+	session_put(session);
+}
+
+static void iser_ep_close(struct iscsi_connection *iscsi_conn)
+{
+	struct iser_conn *conn = ISER_CONN(iscsi_conn);
+
+	/*
+	 * iser_conn_close() does nothing for a connection that is closed
+	 * already, so take it off its session here too.
+	 */
+	iser_conn_close(conn);
+	iser_conn_detach(conn);
 }
 
 /*
@@ -1953,8 +2032,12 @@ static int iser_tm_done(struct mgmt_req *mreq)
 	}
 
 	/* Like iscsi_tm_done(), send no response on a closed connection. */
-	if (conn->h.state != STATE_FULL)
+	if (conn->h.state != STATE_FULL) {
+		/* See iser_conn_detach(). */
+		if (conn->h.state == STATE_CLOSE)
+			iser_conn_detach(conn);
 		return 0;
+	}
 
 	memset(rsp_bhs, 0, sizeof(*rsp_bhs));
 	rsp_bhs->opcode = ISCSI_OP_SCSI_TMFUNC_RSP;
@@ -3669,6 +3752,7 @@ static struct iscsi_transport iscsi_iser = {
 	.rdma   		= 1,
 	.data_padding   	= 1,
 	.ep_show		= iser_show,
+	.ep_close		= iser_ep_close,
 	.ep_force_close		= iser_conn_force_close,
 	.ep_getsockname 	= iser_getsockname,
 	.ep_getpeername 	= iser_getpeername,

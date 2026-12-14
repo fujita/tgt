@@ -8,6 +8,7 @@
 
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -99,6 +100,12 @@ class Tgtd:
         return self.log.read()
 
     def stop(self):
+        """Stop tgtd.
+
+        Return None if tgtd exited with status 0, or else a message
+        with the reason and the log of tgtd.
+        """
+        error = None
         if self.proc and self.proc.poll() is None:
             try:
                 for tid in self.tids:
@@ -114,11 +121,21 @@ class Tgtd:
             if self.proc.poll() is None:
                 self.proc.kill()
                 self.proc.wait()
+                error = "tgtd did not exit"
+        if self.proc and error is None:
+            rc = self.proc.returncode
+            if rc < 0:
+                error = f"tgtd was killed by {signal.Signals(-rc).name}"
+            elif rc > 0:
+                error = f"tgtd exited with status {rc}"
+        if error:
+            error += ":\n" + self.read_log()
         self.log.close()
         if os.environ.get("TGT_E2E_KEEP"):
             print(f"kept {self.dir}")
         else:
             shutil.rmtree(self.dir, ignore_errors=True)
+        return error
 
 
 def make_image(path, size, pattern=None):
@@ -159,9 +176,12 @@ class TgtTestCase(unittest.TestCase):
     def tearDownClass(cls):
         log = cls.tgtd.read_log()
         alive = cls.tgtd.proc.poll() is None
-        cls.tgtd.stop()
+        error = cls.tgtd.stop()
         if not alive:
             raise AssertionError("tgtd died during the tests:\n" + log)
+        # tgtd must also exit cleanly when it is stopped.
+        if error:
+            raise AssertionError(error)
 
     @classmethod
     def setup_targets(cls, tgtd):

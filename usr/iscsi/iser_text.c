@@ -202,12 +202,17 @@ static void iser_login_security_done(struct iscsi_connection *iscsi_conn,
 			struct iscsi_connection *ent, *next;
 			struct iser_conn *c;
 
-			/* do session reinstatement */
+			/*
+			 * do session reinstatement; iser_conn_close() can
+			 * drop the last reference of the session
+			 */
+			session_get(session);
 			list_for_each_entry_safe(ent, next, &session->conn_list,
 						 clist) {
 				c = container_of(ent, struct iser_conn, h);
 				iser_conn_close(c);
 			}
+			session_put(session);
 
 			session = NULL;
 		} else if (req_bhs->tsih != session->tsih) {
