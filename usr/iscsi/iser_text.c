@@ -909,6 +909,8 @@ int iser_text_exec(struct iscsi_connection *iscsi_conn,
 	struct iscsi_text_rsp *rsp = (struct iscsi_text_rsp *)tx_pdu->bhs;
 	struct iser_conn *conn = ISER_CONN(iscsi_conn);
 
+	/* The tx task is used for every Text Response of the connection. */
+	tx_pdu->membuf.size = 0;
 	memset(rsp, 0, BHS_SIZE);
 
 	if (be32_to_cpu(req->ttt) != 0xffffffff) {

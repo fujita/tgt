@@ -1006,6 +1006,17 @@ class TextResponseSizeTest(RawPduTestCase):
         self.assertEqual(pdu.data, b"")
         self.assertEqual(s.nop(b"ping"), b"ping")
 
+    def test_second_text_response(self):
+        # tgtd added the keys of the second response after the keys of
+        # the first one.
+        s = self.session()
+        pdu = self.text_rsp(s, [("UnknownA", "x")])
+        self.assertEqual(decode_keys(pdu.data),
+                         {"UnknownA": "NotUnderstood"})
+        pdu = self.text_rsp(s, [("UnknownB", "x")])
+        self.assertEqual(decode_keys(pdu.data),
+                         {"UnknownB": "NotUnderstood"})
+
 
 if __name__ == "__main__":
     unittest.main()
