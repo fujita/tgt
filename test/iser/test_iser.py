@@ -34,8 +34,10 @@ from scsi import *
 from sgio import SgDevice
 from iser_initiator import IserSession, ConnectionDown, iser_header
 from initiator import (OP_SCSI_CMD, OP_SCSI_RSP, OP_TMF_REQ, OP_TMF_RSP,
-                       FLAG_F, FLAG_W, ATTR_SIMPLE, TMF_ABORT_TASK,
-                       TMF_LUN_RESET, encode_lun)
+                       OP_LOGIN_REQ, OP_LOGIN_RSP, OP_TEXT_REQ, OP_NOP_OUT,
+                       FLAG_F, FLAG_W, ATTR_SIMPLE, IMMEDIATE, RESERVED_TAG,
+                       TMF_ABORT_TASK, TMF_LUN_RESET, INITIATOR_NAME,
+                       encode_keys, encode_lun)
 from test_pt import find_sg, SLOW_PRODUCT
 
 ADDR = os.environ.get("TGT_ISER_ADDR", "192.168.77.1")
@@ -731,6 +733,85 @@ class TargetDeleteTest(SlowDiskTestCase):
         self.assertIsNone(self.tgtd.proc.poll(), "tgtd died")
         self.assertEqual(self.tgtd.tgtadm("--op", "show", "--mode",
                                           "target"), "")
+
+
+class PduLengthTest(IserTestCase):
+    """PDUs that are longer than the Send message that carries them.
+
+    The HCA writes only the bytes of the message into the receive buffer.
+    The rest of the buffer holds older data, or the buffer is too small.
+    """
+
+    TARGET = "iqn.2026-12.org.tgt.test:iser-length"
+
+    @classmethod
+    def setup_targets(cls, tgtd):
+        tgtd.new_target(1, cls.TARGET)
+
+    def connect(self):
+        s = IserSession(ADDR, ISER_PORT)
+        self.addCleanup(s.close)
+        return s
+
+    def session(self):
+        s = self.connect()
+        s.login(self.TARGET)
+        return s
+
+    def login_stay(self, s, dlength=None):
+        """Send a login PDU that stays in the security stage."""
+        bhs = bytearray(48)
+        bhs[0] = OP_LOGIN_REQ | IMMEDIATE
+        bhs[8:14] = s.isid
+        struct.pack_into(">I", bhs, 16, s._next_itt())
+        keys = encode_keys([("InitiatorName", INITIATOR_NAME),
+                            ("SessionType", "Normal"),
+                            ("TargetName", self.TARGET),
+                            ("AuthMethod", "None")])
+        s.send_pdu(bhs, keys, dlength=dlength)
+
+    def nop_bhs(self, s):
+        bhs = s._bhs(OP_NOP_OUT, FLAG_F, s._next_itt(), immediate=True)
+        bhs[8:16] = encode_lun(0)
+        struct.pack_into(">I", bhs, 20, RESERVED_TAG)
+        return bhs
+
+    def assertClosed(self, s):
+        with self.assertRaises(ConnectionDown):
+            s.recv_pdu()
+        self.assertIsNone(self.tgtd.proc.poll(), "tgtd died")
+        self.assertEqual(self.session().nop(b"ping"), b"ping")
+
+    def test_login_data_not_received(self):
+        # tgtd parsed the keys past the end of the receive buffers.
+        s = self.connect()
+        self.login_stay(s, dlength=0xffffff)
+        self.assertClosed(s)
+
+    def test_login_message_shorter_than_headers(self):
+        # The login phase has one receive buffer. tgtd processed the
+        # login PDU that was still in it again and answered it.
+        s = self.connect()
+        self.login_stay(s)
+        self.assertEqual(s.recv_pdu().opcode, OP_LOGIN_RSP)
+        s.send_message(iser_header())
+        self.assertClosed(s)
+
+    def test_text_data_not_received(self):
+        # tgtd parsed the keys past the end of the receive buffers.
+        s = self.session()
+        bhs = s._bhs(OP_TEXT_REQ, FLAG_F, s._next_itt(), immediate=True)
+        struct.pack_into(">I", bhs, 20, RESERVED_TAG)
+        s.send_pdu(bhs, encode_keys([("SendTargets", "All")]),
+                   dlength=0xffffff)
+        self.assertClosed(s)
+
+    def test_nop_out_data_not_received(self):
+        # tgtd sent back the 4000 bytes of the receive buffer as the
+        # ping data.
+        s = self.session()
+        s.send_pdu(self.nop_bhs(s), dlength=4000)
+        self.assertClosed(s)
 
 
 if __name__ == "__main__":

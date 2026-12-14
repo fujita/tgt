@@ -2811,7 +2811,7 @@ static int iser_queue_task(struct iscsi_session *session,
 	return 0;
 }
 
-static int iser_parse_req_headers(struct iser_task *task)
+static int iser_parse_req_headers(struct iser_task *task, uint32_t byte_len)
 {
 	struct iser_conn *conn = task->conn;
 	struct iser_hdr *iser_hdr = task->pdu.iser_hdr;
@@ -2819,6 +2819,24 @@ static int iser_parse_req_headers(struct iser_task *task)
 	unsigned pdu_dlength = ntoh24(iscsi_hdr->dlength);
 	unsigned pdu_len = pdu_dlength + sizeof(struct iscsi_hdr);
 	int err = -1;
+
+	/*
+	 * A PDU comes in one Send message. If the message is shorter
+	 * than the headers, the rest of the headers is stale data from
+	 * an earlier PDU in this buffer.
+	 */
+	if (byte_len < ISER_HDRS_SZ) {
+		eprintf("conn:%p message of %u bytes is too short\n",
+			&conn->h, byte_len);
+		return -EINVAL;
+	}
+	/* The AHS and the data segment must be in the message. */
+	if (byte_len - ISER_HDRS_SZ < iscsi_hdr->hlength * 4 + pdu_dlength) {
+		eprintf("conn:%p PDU of %u bytes, ahs:%u data:%u\n",
+			&conn->h, byte_len, iscsi_hdr->hlength * 4,
+			pdu_dlength);
+		return -EINVAL;
+	}
 
 	switch (iser_hdr->flags & 0xF0) {
 	case ISCSI_CTRL:
@@ -2904,7 +2922,7 @@ static int iser_rx_handler_non_ff(struct iser_task *task)
 	return err;
 }
 
-static void iser_rx_handler(struct iser_work_req *rxd)
+static void iser_rx_handler(struct iser_work_req *rxd, uint32_t byte_len)
 {
 	struct iser_task *task = rxd->task;
 	struct iser_conn *conn = task->conn;
@@ -2913,7 +2931,7 @@ static void iser_rx_handler(struct iser_work_req *rxd)
 
 	iser_conn_put(conn);
 
-	err = iser_parse_req_headers(task);
+	err = iser_parse_req_headers(task, byte_len);
 	if (unlikely(err))
 		goto out;
 
@@ -3060,7 +3078,7 @@ static void handle_wc(struct ibv_wc *wc)
 
 	switch (req->iser_ib_op) {
 	case ISER_IB_RECV:
-		iser_rx_handler(req);
+		iser_rx_handler(req, wc->byte_len);
 		break;
 	case ISER_IB_SEND:
 		iser_tx_complete_handler(req);
