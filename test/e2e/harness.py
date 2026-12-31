@@ -39,7 +39,7 @@ class Tgtd:
         self.port = free_port()
         self.env = dict(os.environ,
                         TGT_IPC_SOCKET=os.path.join(self.dir, "socket"))
-        self.log = open(os.path.join(self.dir, "tgtd.log"), "w+")
+        self.log = open(os.path.join(self.dir, "tgtd.log"), "w")
         self.proc = None
         self.tids = []
 
@@ -95,9 +95,12 @@ class Tgtd:
                     "--lun", lun, "-b", backing, *extra)
 
     def read_log(self):
-        self.log.flush()
-        self.log.seek(0)
-        return self.log.read()
+        # tgtd writes to the open file of self.log and shares its file
+        # offset. Read the log through a new open file, so the offset of
+        # tgtd stays at the end of the log. A seek here would make tgtd
+        # write over the log.
+        with open(os.path.join(self.dir, "tgtd.log")) as f:
+            return f.read()
 
     def stop(self):
         """Stop tgtd.
