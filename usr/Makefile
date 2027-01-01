@@ -25,8 +25,10 @@ ifneq ($(SD_NOTIFY),)
 CFLAGS += -DUSE_SYSTEMD
 endif
 
-ifneq ($(shell test -e /usr/include/sys/eventfd.h && test -e /usr/include/libaio.h && echo 1),)
-CFLAGS += -DUSE_EVENTFD
+# Let the compiler find the headers. On multiarch systems sys/eventfd.h
+# is not in /usr/include/sys.
+ifneq ($(shell $(CC) $(CFLAGS) -E -include sys/eventfd.h -include libaio.h \
+	-x c /dev/null >/dev/null 2>&1 && echo 1),)
 TGTD_OBJS += bs_aio.o
 LIBS += -laio
 endif
